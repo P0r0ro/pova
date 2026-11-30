@@ -369,6 +369,8 @@ pub enum Hit {
     Pick(usize),
     /// The rest of the picker strip (clicks there do nothing).
     PickerStrip,
+    /// A row of synced lyrics: jump to that line.
+    Lyric(usize),
 }
 
 /// A sign-in duration with its two largest units, never rounded up:
@@ -3772,6 +3774,21 @@ impl App {
             .is_some_and(|item| matches!(item, Item::Header(_)))
     }
 
+    /// Seek to synced lyric line `i` and let the view follow the song again.
+    fn jump_to_lyric(&mut self, i: usize) {
+        let LyricsState::Found {
+            lyrics: Lyrics::Synced(lines),
+            ..
+        } = &self.lyrics
+        else {
+            return;
+        };
+        let Some(&(at, _)) = lines.get(i) else { return };
+        self.player(PlayerCmd::SeekAbsolute(at));
+        self.lyrics_scroll = None;
+        self.flash(format!("jumped to {}", crate::model::format_time(at)), false);
+    }
+
     fn on_click(&mut self, x: u16, y: u16) {
         // Error box is drawn on top of overlays, so clicking it closes it first.
         if matches!(self.hits.at(x, y), Some((_, Hit::CloseError))) {
@@ -3796,6 +3813,7 @@ impl App {
             match hit {
                 Hit::Pick(i) => self.apply_pick(i),
                 Hit::PickerStrip => {}
+                Hit::Lyric(i) => self.jump_to_lyric(i),
                 Hit::Tab(t) => self.set_tab(t),
                 Hit::Action(a) => self.dispatch(a),
                 Hit::Progress => {
@@ -4823,6 +4841,38 @@ mod resolve_tests {
         }));
         assert!(h.app.overlay.is_none());
         assert_eq!(h.app.theme.name, orig_name);
+    }
+
+    #[test]
+    fn clicking_a_synced_lyric_seeks_there_and_follows_again() {
+        let mut h = harness();
+        h.app.lyrics = LyricsState::Found {
+            lyrics: Lyrics::Synced(vec![(0.0, "a".into()), (12.5, "b".into()), (83.0, "c".into())]),
+            source: "LRCLIB",
+        };
+        h.app.lyrics_scroll = Some(7);
+        h.app.hits.add(Rect::new(0, 10, 40, 1), Hit::Lyric(2));
+        h.app.on_terminal(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }));
+        let mut seeks = Vec::new();
+        while let Ok(c) = h.player.try_recv() {
+            if let PlayerCmd::SeekAbsolute(t) = c {
+                seeks.push(t);
+            }
+        }
+        assert_eq!(seeks, [83.0]);
+        assert_eq!(h.app.lyrics_scroll, None);
+        // Plain lyrics have no times: an out-of-range or untimed jump does nothing.
+        h.app.lyrics = LyricsState::Found {
+            lyrics: Lyrics::Plain("x".into()),
+            source: "LRCLIB",
+        };
+        h.app.jump_to_lyric(0);
+        assert!(h.player.try_recv().is_err());
     }
 
     #[test]

@@ -47,7 +47,8 @@ crossfade. Your choices are saved.
 The mouse works too: click tabs, buttons, list rows and the progress bar, and
 scroll through lists. Click or scroll the volume bar to set the volume, click
 `vol` or the percentage to mute, and click the `v <mode>` badge on the
-visualizer to switch modes. In the help, theme and Esc menu popups the mouse
+visualizer to switch modes. In the Lyrics tab, click a line of synced lyrics
+to jump to that part of the song, backwards or forwards. In the help, theme and Esc menu popups the mouse
 wheel scrolls, `g` / `G` jump to the top / bottom, and in the Esc menu `←` / `→`
 change a setting backwards / forwards.
 

@@ -1106,7 +1106,9 @@ pub fn lyrics(f: &mut Frame, app: &mut App, area: Rect) {
         LyricsState::Found { source, lyrics, .. } => {
             format!(
                 "{source}{}",
-                if matches!(lyrics, Lyrics::Synced(_)) {
+                if matches!(lyrics, Lyrics::Synced(_)) && head.width >= 90 {
+                    " · synced · click a line to jump"
+                } else if matches!(lyrics, Lyrics::Synced(_)) {
                     " · synced"
                 } else {
                     ""
@@ -1180,35 +1182,41 @@ pub fn lyrics(f: &mut Frame, app: &mut App, area: Rect) {
             // Small lead so the highlight lands as the line is sung.
             let active = active_line(lines, app.player.time + 0.25);
             let w = body.width.max(1) as usize;
-            let rows_of = |s: &str| (Span::raw(s).width().max(1)).div_ceil(w) as u16;
             let mut text = Vec::with_capacity(lines.len());
+            // Which lyric line each screen row belongs to, for clicks.
+            let mut row_line = Vec::with_capacity(lines.len());
             let mut active_row = 0u16;
-            let mut row = 0u16;
             for (i, (_, l)) in lines.iter().enumerate() {
                 let content = if l.is_empty() { "♪".to_string() } else { l.clone() };
                 let style = match active {
                     Some(a) if a == i => {
-                        active_row = row;
+                        active_row = text.len() as u16;
                         Style::new().fg(t.hi_fg).add_modifier(Modifier::BOLD)
                     }
                     Some(a) if i < a => Style::new().fg(t.inactive_fg),
                     _ => Style::new().fg(t.main_fg),
                 };
-                // Right-to-left lines (Arabic, Hebrew) come pre-wrapped and
-                // in display order; others are wrapped by the paragraph.
-                for piece in super::bidi::lines(&content, w) {
-                    row += rows_of(&piece);
+                // Wrapped here (right-to-left lines also put in display
+                // order), so every row maps to exactly one lyric line.
+                for piece in super::bidi::wrapped(&content, w) {
                     text.push(Line::styled(piece, style));
+                    row_line.push(i);
                 }
             }
             let auto = active_row.saturating_sub(body.height / 2);
             app.lyrics_auto = auto;
             let scroll = app.lyrics_scroll.unwrap_or(auto);
+            for (r, &i) in row_line
+                .iter()
+                .enumerate()
+                .skip(scroll as usize)
+                .take(body.height as usize)
+            {
+                let y = body.y + (r - scroll as usize) as u16;
+                app.hits.add(Rect::new(body.x, y, body.width, 1), Hit::Lyric(i));
+            }
             f.render_widget(
-                Paragraph::new(text)
-                    .wrap(Wrap { trim: true })
-                    .alignment(Alignment::Center)
-                    .scroll((scroll, 0)),
+                Paragraph::new(text).alignment(Alignment::Center).scroll((scroll, 0)),
                 body,
             );
         }
