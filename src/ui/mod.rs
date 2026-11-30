@@ -334,11 +334,11 @@ fn draw_player(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         Span::styled("○ signed out", Style::new().fg(t.inactive_fg))
     };
-    let right = vec![
-        Span::styled("┐", Style::new().fg(border)),
-        login,
-        Span::styled("┌─", Style::new().fg(border)),
-    ];
+    let mut right = vec![Span::styled("┐", Style::new().fg(border)), login];
+    if let Some(age) = app.signin_age() {
+        right.push(Span::styled(format!(" [{age}]"), Style::new().fg(t.inactive_fg)));
+    }
+    right.push(Span::styled("┌─", Style::new().fg(border)));
     let right_w = spans_width(&right);
     if area.width > right_w + 2 && area.height >= 2 {
         let rx = area.x + area.width - 1 - right_w;
@@ -664,6 +664,33 @@ mod tests {
         app.sleep = Some(crate::picker::SleepTimer::EndOfSong);
         let np = screen(&mut app);
         assert!(np.contains("1.25×") && np.contains("☾ end of song"));
+    }
+
+    #[test]
+    fn signin_age_shows_next_to_signed_in_and_can_be_hidden() {
+        let screen = |app: &mut App| {
+            let mut term = Terminal::new(TestBackend::new(150, 42)).unwrap();
+            term.draw(|f| {
+                draw(f, app);
+            })
+            .unwrap();
+            term.backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+        let mut app = app();
+        app.logged_in = true;
+        app.signed_in_at = Some(std::time::SystemTime::now() - std::time::Duration::from_secs(29 * 3600 + 120));
+        assert!(screen(&mut app).contains("● signed in [1d 5h]"));
+        app.cfg.show_signin_age = false;
+        let s = screen(&mut app);
+        assert!(s.contains("● signed in") && !s.contains("[1d 5h]"));
+        app.cfg.show_signin_age = true;
+        app.logged_in = false;
+        assert!(!screen(&mut app).contains("[1d"));
     }
 
     fn track(i: usize) -> Track {
