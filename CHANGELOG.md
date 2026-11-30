@@ -5,6 +5,8 @@
 - **Sign-in age.** The corner of the player box now shows how long pova has
   been signed in, like `● signed in [1d 5h]`. Turn it off with "Sign-in age"
   in the `esc` menu or `show_signin_age = false`.
+- **`pova login` opens pova** once you're signed in. If pova is already
+  running, it only renews the login, and the running pova picks it up.
 
 ## 1.3.1 — Arabic lyrics fix
 

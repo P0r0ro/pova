@@ -156,7 +156,20 @@ fn main() -> anyhow::Result<()> {
                     eprintln!("pova: {e}");
                     std::process::exit(1);
                 }
-                return Ok(());
+                drop(rt);
+                // A running pova reloads the cookie by itself; otherwise open
+                // pova now, unless this was run from a script.
+                use std::io::IsTerminal;
+                let socket = control::socket_path(&paths.runtime_dir);
+                if control::send(&socket, &control::Command::Status(control::STATUS_FORMAT.into())).is_ok() {
+                    println!("pova is already running and has picked up the new sign-in.");
+                    return Ok(());
+                }
+                if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+                    println!("Run `pova` to start.");
+                    return Ok(());
+                }
+                println!("Starting pova…");
             }
             CliCommand::Logout => {
                 match auth::remove_cookie_file(&paths.cookie_file()) {
