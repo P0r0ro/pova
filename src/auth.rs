@@ -1038,7 +1038,6 @@ pub async fn login_cli(cookie_file: &Path, browser: Option<&str>) -> anyhow::Res
                 Ok(_) => {
                     write_cookie_file(cookie_file, &cookie)?;
                     println!("Signed in using {spec} (saved to {}).", cookie_file.display());
-                    println!("If pova is already running, it picks this up automatically.");
                     return Ok(());
                 }
                 Err(CookieCheckError::NotSignedIn) => {
@@ -1069,7 +1068,6 @@ pub async fn login_cli(cookie_file: &Path, browser: Option<&str>) -> anyhow::Res
                     eprintln!("found YouTube Music login.");
                     write_cookie_file(cookie_file, &cookie)?;
                     println!("Signed in using {} (saved to {}).", p.label, cookie_file.display());
-                    println!("If pova is already running, it picks this up automatically.");
                     return Ok(());
                 }
                 Err(CookieCheckError::NotSignedIn) => {
@@ -1126,7 +1124,6 @@ async fn wait_for_browser_login_cli(cookie_file: &Path, spec: &str, label: &str)
                 Ok(_) => {
                     write_cookie_file(cookie_file, &cookie)?;
                     println!("Signed in using {label} (saved to {}).", cookie_file.display());
-                    println!("If pova is already running, it picks this up automatically.");
                     return Ok(());
                 }
                 Err(CookieCheckError::NotSignedIn) => continue,

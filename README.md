@@ -261,8 +261,9 @@ pova logout                            # sign out
 ```
 
 pova reads only your `youtube.com` cookies via `yt-dlp`, saves them in
-`~/.config/pova/cookie.txt` (mode `600`, readable only by you), and signs in
-right away with no restart. Treat `cookie.txt` like a password. See
+`~/.config/pova/cookie.txt` (mode `600`, readable only by you), and then
+opens pova. If pova is already running, it signs in right away with no
+restart. Treat `cookie.txt` like a password. See
 [docs/signing-in.md](docs/signing-in.md) for browser profiles and manual paste.
 
 ## Meet the cat

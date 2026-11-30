@@ -33,8 +33,9 @@ pova login "chrome:Profile 2"     # a specific browser profile
 pova logout                       # remove the saved cookie
 ```
 
-If pova is already running, it picks up the sign-in (or sign-out) within a
-couple of seconds, no restart needed. (The standalone `pova-import-cookie` /
+Once signed in, `pova login` opens pova for you. If pova is already running,
+it just renews the saved login, and the running pova picks it up (or the
+sign-out) within a couple of seconds, no restart needed. (The standalone `pova-import-cookie` /
 `./scripts/import-cookie.sh` script also still works.)
 
 ### Manual paste
