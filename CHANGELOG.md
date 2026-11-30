@@ -7,6 +7,8 @@
   in the `esc` menu or `show_signin_age = false`.
 - **`pova login` opens pova** once you're signed in. If pova is already
   running, it only renews the login, and the running pova picks it up.
+- **Click a lyric to jump there.** With synced lyrics, clicking a line in the
+  Lyrics tab seeks the song to that line, backwards or forwards.
 
 ## 1.3.1 — Arabic lyrics fix
 

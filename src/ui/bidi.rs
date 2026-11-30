@@ -67,6 +67,15 @@ pub fn lines(s: &str, max: usize) -> Vec<String> {
     to_lines(s, max)
 }
 
+/// Like `lines`, but text of any direction is word-wrapped here, so the
+/// caller knows exactly which screen row each piece lands on.
+pub fn wrapped(s: &str, max: usize) -> Vec<String> {
+    if reorder() && has_rtl(s) {
+        return to_lines(s, max);
+    }
+    wrap(s, max)
+}
+
 /// One line as it should be drawn, without wrapping.
 pub fn visual(s: &str) -> String {
     if !reorder() {
@@ -149,6 +158,16 @@ fn wrap(s: &str, max: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_keeps_every_word_within_the_width() {
+        let s = "I wake up to the sound of the rain on my window";
+        let rows = wrapped(s, 16);
+        assert!(rows.len() > 1 && rows.iter().all(|r| width(r) <= 16));
+        assert_eq!(rows.join(" "), s);
+        assert_eq!(wrapped("short", 16), ["short"]);
+        assert_eq!(wrapped("", 16), [""]);
+    }
 
     #[test]
     fn kitty_konsole_and_vte_lay_out_rtl_themselves() {
