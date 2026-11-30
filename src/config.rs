@@ -209,6 +209,8 @@ pub struct Config {
     pub crossfade: Crossfade,
     /// Right-to-left lyrics: laid out by the terminal or by pova.
     pub rtl_text: RtlText,
+    /// Show how long pova has been signed in, next to "signed in".
+    pub show_signin_age: bool,
     /// Action name -> key(s), e.g. `next = ["N", "ctrl+right"]`.
     pub keys: HashMap<String, Vec<String>>,
     pub viz: VizConfig,
@@ -231,6 +233,7 @@ impl Default for Config {
             media_controls: true,
             crossfade: Crossfade::Off,
             rtl_text: RtlText::Auto,
+            show_signin_age: true,
             keys: HashMap::new(),
             viz: VizConfig::default(),
         }
@@ -311,6 +314,7 @@ pub struct State {
     pub notifications: Option<bool>,
     pub media_controls: Option<bool>,
     pub crossfade: Option<Crossfade>,
+    pub show_signin_age: Option<bool>,
 }
 
 impl State {

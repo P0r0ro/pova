@@ -17,6 +17,7 @@ notifications = false      # desktop popup with the cover art when the song chan
 media_controls = true      # desktop media widget, media keys, lock screen, playerctl
 crossfade = "off"          # off | smooth | overlap: how one song turns into the next
 rtl_text = "auto"          # auto | terminal | pova: who lays out Arabic and Hebrew lyrics
+show_signin_age = true     # "● signed in [1d 5h]": how long pova has been signed in
 
 [viz]
 mode = "bars"              # bars | mirror | mono | wave
@@ -71,6 +72,14 @@ out backwards (Alacritty, foot, xterm). With `rtl_text = "auto"` pova leaves
 the text to the terminals that handle it and lays it out itself in the rest.
 If Arabic lyrics look backwards or the letters come out scrambled in your
 terminal, set `"terminal"` or `"pova"` to pick by hand.
+
+**Sign-in age** (`show_signin_age`, also in the `esc` menu) shows how long
+pova has been signed in, next to "● signed in" in the corner of the player
+box. It counts from the last time pova saved your login (`pova login`, the
+Library tab's sign-in, or `pova-import-cookie`). Google doesn't sign you out
+after a fixed time, so this can't count down to a sign-out: it only tells you
+how fresh the login is. If YouTube Music does sign pova out, run `pova login`
+again.
 
 **Themes** are looked up in `~/.config/pova/themes/`, `~/.config/btop/themes/`
 and `/usr/share/btop/themes/`. Run `pova --list-themes` to see what you have.

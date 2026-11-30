@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Sign-in age.** The corner of the player box now shows how long pova has
+  been signed in, like `● signed in [1d 5h]`. Turn it off with "Sign-in age"
+  in the `esc` menu or `show_signin_age = false`.
+
 ## 1.3.1 — Arabic lyrics fix
 
 - **Fixed: Arabic lyrics scrambled in kitty, Konsole and GNOME Terminal.**

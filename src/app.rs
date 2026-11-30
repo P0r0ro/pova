@@ -309,13 +309,14 @@ pub enum MenuItem {
     Notifications,
     MediaControls,
     Crossfade,
+    SigninAge,
     Account,
     Help,
     Quit,
 }
 
 impl MenuItem {
-    pub const ALL: [MenuItem; 11] = [
+    pub const ALL: [MenuItem; 12] = [
         MenuItem::Themes,
         MenuItem::VizMode,
         MenuItem::Autoplay,
@@ -324,6 +325,7 @@ impl MenuItem {
         MenuItem::Notifications,
         MenuItem::MediaControls,
         MenuItem::Crossfade,
+        MenuItem::SigninAge,
         MenuItem::Account,
         MenuItem::Help,
         MenuItem::Quit,
@@ -340,6 +342,7 @@ impl MenuItem {
                 | MenuItem::Notifications
                 | MenuItem::MediaControls
                 | MenuItem::Crossfade
+                | MenuItem::SigninAge
         )
     }
 }
@@ -366,6 +369,19 @@ pub enum Hit {
     Pick(usize),
     /// The rest of the picker strip (clicks there do nothing).
     PickerStrip,
+}
+
+/// A sign-in duration with its two largest units, never rounded up:
+/// "<1m", "12m", "5h 12m", "1d 5h".
+pub fn signed_in_for(elapsed: Duration) -> String {
+    let mins = elapsed.as_secs() / 60;
+    let (d, h, m) = (mins / 1440, mins / 60 % 24, mins % 60);
+    match (d, h, m) {
+        (0, 0, 0) => "<1m".into(),
+        (0, 0, m) => format!("{m}m"),
+        (0, h, m) => format!("{h}h {m}m"),
+        (d, h, _) => format!("{d}d {h}h"),
+    }
 }
 
 /// Clickable regions, rebuilt every frame.
@@ -549,6 +565,11 @@ pub struct App {
     picked_loudness: Option<bool>,
     picked_notifications: Option<bool>,
     picked_media_controls: Option<bool>,
+    picked_signin_age: Option<bool>,
+    /// When the saved cookie was written (the sign-in time), while signed in.
+    pub signed_in_at: Option<std::time::SystemTime>,
+    /// The sign-in age last drawn, so the corner redraws when it changes.
+    signin_shown: Option<String>,
     /// What media controls last showed, so only changes are sent.
     mpris_last: Option<crate::mpris::Snapshot>,
     /// mpv restarted playback (a seek): the next position goes out as
@@ -627,6 +648,7 @@ impl App {
         cfg.notifications = state.notifications.unwrap_or(cfg.notifications);
         cfg.media_controls = state.media_controls.unwrap_or(cfg.media_controls);
         cfg.crossfade = state.crossfade.unwrap_or(cfg.crossfade);
+        cfg.show_signin_age = state.show_signin_age.unwrap_or(cfg.show_signin_age);
         let theme_name = state.theme.clone().unwrap_or_else(|| cfg.theme.clone());
         let theme = theme::load_named(&paths.config_dir, &theme_name, cfg.theme_background);
         let volume = state.volume.unwrap_or(cfg.volume).min(100) as f64;
@@ -692,6 +714,9 @@ impl App {
             picked_loudness: state.normalize_loudness,
             picked_notifications: state.notifications,
             picked_media_controls: state.media_controls,
+            picked_signin_age: state.show_signin_age,
+            signed_in_at: None,
+            signin_shown: None,
             mpris_last: None,
             seek_pending: false,
             new_file: false,
@@ -761,6 +786,7 @@ impl App {
             MenuItem::Notifications => format!("Notifications  ‹ {} ›", on_off(self.cfg.notifications)),
             MenuItem::MediaControls => format!("Media controls ‹ {} ›", on_off(self.cfg.media_controls)),
             MenuItem::Crossfade => format!("Crossfade      ‹ {} ›", self.cfg.crossfade.label()),
+            MenuItem::SigninAge => format!("Sign-in age    ‹ {} ›", on_off(self.cfg.show_signin_age)),
             MenuItem::Account => if self.logged_in { "Sign out" } else { "Sign in" }.into(),
             MenuItem::Help => "Help".into(),
             MenuItem::Quit => "Quit".into(),
@@ -777,6 +803,11 @@ impl App {
                 self.cfg.normalize_loudness = !self.cfg.normalize_loudness;
                 self.picked_loudness = Some(self.cfg.normalize_loudness);
                 self.player(PlayerCmd::SetNormalize(self.cfg.normalize_loudness));
+                self.save_state();
+            }
+            MenuItem::SigninAge => {
+                self.cfg.show_signin_age = !self.cfg.show_signin_age;
+                self.picked_signin_age = Some(self.cfg.show_signin_age);
                 self.save_state();
             }
             MenuItem::Notifications => {
@@ -905,8 +936,21 @@ impl App {
             notifications: self.picked_notifications,
             media_controls: self.picked_media_controls,
             crossfade: self.picked_crossfade,
+            show_signin_age: self.picked_signin_age,
         }
         .save(&self.paths.state_file());
+    }
+
+    /// How long pova has been signed in, for the corner of box 2 ("1d 5h"),
+    /// or None when signed out or the option is off.
+    pub fn signin_age(&self) -> Option<String> {
+        if !self.logged_in || !self.cfg.show_signin_age {
+            return None;
+        }
+        let since = self.signed_in_at?;
+        Some(signed_in_for(
+            std::time::SystemTime::now().duration_since(since).unwrap_or_default(),
+        ))
     }
 
     /// Something on screen is animating (spinners) and needs periodic redraws.
@@ -949,6 +993,11 @@ impl App {
             }
         }
         self.tick_sleep();
+        let age = self.signin_age();
+        if age != self.signin_shown {
+            self.signin_shown = age;
+            self.dirty = true;
+        }
         // mpv never moved on after the overlap's "next": play at full gain.
         if self.running_since.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
             tracing::info!("crossfade: mpv didn't switch songs; back to full volume");
@@ -1939,6 +1988,10 @@ impl App {
                 self.logged_in = logged_in;
                 self.library.auth.busy = None;
                 self.library.auth.waiting = None;
+                // The cookie file is rewritten on every sign-in, so its
+                // modification time is when this login started.
+                let written = std::fs::metadata(self.paths.cookie_file()).and_then(|m| m.modified());
+                self.signed_in_at = written.ok().filter(|_| logged_in);
                 if !logged_in || !was {
                     // Drop stale likes on sign-out or when switching accounts.
                     self.likes.clear();
@@ -3824,6 +3877,24 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod signin_age_tests {
+    use super::signed_in_for;
+    use std::time::Duration;
+
+    #[test]
+    fn two_units_never_rounded_up() {
+        let f = |s: u64| signed_in_for(Duration::from_secs(s));
+        assert_eq!(f(0), "<1m");
+        assert_eq!(f(59), "<1m");
+        assert_eq!(f(12 * 60 + 59), "12m");
+        assert_eq!(f(5 * 3600 + 12 * 60), "5h 12m");
+        assert_eq!(f(23 * 3600 + 59 * 60 + 59), "23h 59m");
+        assert_eq!(f(29 * 3600), "1d 5h");
+        assert_eq!(f(30 * 86400 + 2 * 3600 + 59 * 60), "30d 2h");
     }
 }
 
