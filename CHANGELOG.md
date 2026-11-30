@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — sign-in age, login opens pova, click a lyric to jump
 
 - **Sign-in age.** The corner of the player box now shows how long pova has
   been signed in, like `● signed in [1d 5h]`. Turn it off with "Sign-in age"
