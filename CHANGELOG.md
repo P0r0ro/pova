@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **New themes.** Four Akatsuki themes (`akatsuki`, `akatsuki_ash`,
+  `akatsuki_dawn`, `akatsuki_blood`) and four Christmas themes
+  (`christmas_classic`, `christmas_candy_cane`, `christmas_frost`,
+  `christmas_fireplace`), plus `synthwave`, `matrix`, `sakura` and
+  `deep_sea`, all built in. Press `t` to try them.
+- **Theme effects.** Themes can now animate the visualizer box: snow falls
+  and fireplace sparks rise in the Christmas themes, green rain falls in
+  Matrix, petals drift in Sakura and bubbles rise in Deep sea. They stay
+  behind the bars.
+  Turn them off with "Theme effects" in the `esc` menu. Your own themes can
+  use them too with `theme[effect]="snow"` (see docs/configuration.md).
+
 ## 1.4.0 — sign-in age, login opens pova, click a lyric to jump
 
 - **Sign-in age.** The corner of the player box now shows how long pova has

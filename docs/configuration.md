@@ -18,6 +18,7 @@ media_controls = true      # desktop media widget, media keys, lock screen, play
 crossfade = "off"          # off | smooth | overlap: how one song turns into the next
 rtl_text = "auto"          # auto | terminal | pova: who lays out Arabic and Hebrew lyrics
 show_signin_age = true     # "● signed in [1d 5h]": how long pova has been signed in
+theme_effects = true       # snow, sparks, rain, petals or bubbles in themes that have them
 
 [viz]
 mode = "bars"              # bars | mirror | mono | wave
@@ -87,8 +88,28 @@ and `/usr/share/btop/themes/`. Run `pova --list-themes` to see what you have.
 Built in, with nothing to install: btop's Default and the four
 [Catppuccin](https://catppuccin.com) flavours, `catppuccin_latte`,
 `catppuccin_frappe`, `catppuccin_macchiato` and `catppuccin_mocha` (from
-[catppuccin/btop](https://github.com/catppuccin/btop)). A theme file with the
-same name in one of the folders above replaces the built-in copy.
+[catppuccin/btop](https://github.com/catppuccin/btop)), plus pova's own:
+
+- **Akatsuki**, in black, crimson, ash and white: `akatsuki` (black night),
+  `akatsuki_ash` (ash grey), `akatsuki_dawn` (the light one) and
+  `akatsuki_blood` (red on black).
+- **Christmas**: `christmas_classic` (pine green, red and gold, snow),
+  `christmas_candy_cane` (red, white and peppermint, red and white snow),
+  `christmas_frost` (midnight blue and ice, snow) and `christmas_fireplace`
+  (warm wood and embers, sparks rising).
+- **More**: `synthwave` (purple night, hot pink to cyan neon), `matrix`
+  (phosphor green on black, green rain), `sakura` (plum and cherry blossom
+  pinks, petals drifting) and `deep_sea` (navy, teal and seafoam, bubbles
+  rising).
+
+A theme file with the same name in one of the folders above replaces the
+built-in copy.
+
+**Theme effects.** Some themes come with a little animation in the
+visualizer box: snow, fireplace sparks, green rain, petals or bubbles. They stay behind the
+bars, only move while pova is redrawing (music playing), and cost next to
+nothing. Turn them off with "Theme effects" in the `esc` menu or
+`theme_effects = false`.
 
 <p align="center"><img src="../assets/screenshots/catppuccin-flavours.jpg" alt="pova in Catppuccin Latte, Frappé, Macchiato and Mocha" width="800"></p>
 To make your own, copy a btop theme and change it. These are the keys pova
@@ -110,6 +131,9 @@ pova also understands a few keys btop doesn't have, and ignores the rest:
 | `logo_start/mid/end` | the logo and highlight in the Esc menu | pova's violet to pink |
 | `logo_text` | the logo's letters | near white |
 | `error` | the error box and "Yes, delete" button | red |
+| `effect` | animations in the visualizer box: any of `snow`, `embers`, `rain`, `petals`, `bubbles` | none |
+| `effect_fg` | snow, fresh sparks, the head of the rain, petals, bubbles | `main_fg` |
+| `effect_alt` | second colour: snow, fading sparks, the rain's tail, petals, bubbles | `hi_fg` |
 
 btop ignores these keys, so one theme file works in both. Text on the Esc
 menu highlight and the delete button turns black or white by itself,
