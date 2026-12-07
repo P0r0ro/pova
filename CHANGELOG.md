@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 — twelve new themes, with snow, sparks, rain, petals and bubbles
 
 - **New themes.** Four Akatsuki themes (`akatsuki`, `akatsuki_ash`,
   `akatsuki_dawn`, `akatsuki_blood`) and four Christmas themes
