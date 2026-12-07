@@ -6,7 +6,8 @@
 //! `logo_start`, `logo_mid`, `logo_end`, `logo_text`, `error`) can override
 //! the mapping or theme the parts btop has no key for.
 //!
-//! Built in: btop's Default and the four Catppuccin flavours.
+//! Built in: btop's Default, the four Catppuccin flavours, and pova's own
+//! (Akatsuki, Christmas, Synthwave, Matrix, Sakura, Deep sea).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,11 +42,17 @@ pub struct Theme {
     progress: [Rgb; 3],
     /// Logo / Esc menu gradient (pova's violet -> pink by default).
     logo: [Rgb; 3],
+    /// Animated touches in the visualizer box (`theme[effect]`).
+    pub effects: Effects,
+    /// Snow, and embers as they start (`effect_fg`).
+    pub effect_fg: Color,
+    /// The second snow colour, and embers as they fade (`effect_alt`).
+    pub effect_alt: Color,
 }
 
 /// Themes compiled into pova: (name, btop theme file). A theme file of the
 /// same name in a themes folder takes precedence.
-const BUILTIN: [(&str, &str); 5] = [
+const BUILTIN: [(&str, &str); 17] = [
     ("Default", DEFAULT_THEME),
     (
         "catppuccin_frappe",
@@ -63,6 +70,30 @@ const BUILTIN: [(&str, &str); 5] = [
         "catppuccin_mocha",
         include_str!("../assets/themes/catppuccin_mocha.theme"),
     ),
+    ("akatsuki", include_str!("../assets/themes/akatsuki.theme")),
+    ("akatsuki_ash", include_str!("../assets/themes/akatsuki_ash.theme")),
+    ("akatsuki_dawn", include_str!("../assets/themes/akatsuki_dawn.theme")),
+    ("akatsuki_blood", include_str!("../assets/themes/akatsuki_blood.theme")),
+    (
+        "christmas_classic",
+        include_str!("../assets/themes/christmas_classic.theme"),
+    ),
+    (
+        "christmas_candy_cane",
+        include_str!("../assets/themes/christmas_candy_cane.theme"),
+    ),
+    (
+        "christmas_frost",
+        include_str!("../assets/themes/christmas_frost.theme"),
+    ),
+    (
+        "christmas_fireplace",
+        include_str!("../assets/themes/christmas_fireplace.theme"),
+    ),
+    ("synthwave", include_str!("../assets/themes/synthwave.theme")),
+    ("matrix", include_str!("../assets/themes/matrix.theme")),
+    ("sakura", include_str!("../assets/themes/sakura.theme")),
+    ("deep_sea", include_str!("../assets/themes/deep_sea.theme")),
 ];
 
 /// pova's own colours for the parts btop themes don't cover.
@@ -123,17 +154,16 @@ pub fn parse_color(value: &str) -> Option<Rgb> {
     }
 }
 
-/// Parse the `theme[key]="value"` lines of a btop theme file.
-pub fn parse_theme_file(contents: &str) -> HashMap<String, Rgb> {
-    let mut map = HashMap::new();
-    for line in contents.lines() {
+/// The `theme[key]="value"` lines of a btop theme file, as (key, value).
+fn theme_lines(contents: &str) -> impl Iterator<Item = (&str, &str)> {
+    contents.lines().filter_map(|line| {
         let line = line.trim();
         if line.starts_with('#') || !line.starts_with("theme[") {
-            continue;
+            return None;
         }
-        let Some(close) = line.find(']') else { continue };
-        let key = line[6..close].trim().to_string();
-        let Some(eq) = line[close..].find('=') else { continue };
+        let close = line.find(']')?;
+        let key = line[6..close].trim();
+        let eq = line[close..].find('=')?;
         let raw = line[close + eq + 1..].trim();
         let value = if let Some(rest) = raw.strip_prefix('"') {
             rest.split_once('"').map_or(rest, |(v, _)| v)
@@ -142,11 +172,54 @@ pub fn parse_theme_file(contents: &str) -> HashMap<String, Rgb> {
         } else {
             raw.split_once(" #").map_or(raw, |(v, _)| v).trim()
         };
-        if let Some(color) = parse_color(value) {
-            map.insert(key, color);
+        Some((key, value))
+    })
+}
+
+/// Parse the colours of a btop theme file.
+pub fn parse_theme_file(contents: &str) -> HashMap<String, Rgb> {
+    theme_lines(contents)
+        .filter_map(|(k, v)| parse_color(v).map(|c| (k.to_string(), c)))
+        .collect()
+}
+
+/// Animated touches a theme can ask for in the visualizer box, from the
+/// pova-only key `theme[effect]="snow"` (btop ignores it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Effects {
+    /// Snow falling.
+    pub snow: bool,
+    /// Sparks rising from a fire.
+    pub embers: bool,
+    /// Green glyph streams falling (Matrix).
+    pub rain: bool,
+    /// Cherry blossom petals drifting down.
+    pub petals: bool,
+    /// Bubbles rising.
+    pub bubbles: bool,
+}
+
+impl Effects {
+    pub fn parse(contents: &str) -> Effects {
+        let mut e = Effects::default();
+        for (_, value) in theme_lines(contents).filter(|(k, _)| *k == "effect") {
+            for word in value.split([' ', ',']).map(str::trim) {
+                match word.to_ascii_lowercase().as_str() {
+                    "snow" => e.snow = true,
+                    "embers" => e.embers = true,
+                    "rain" => e.rain = true,
+                    "petals" => e.petals = true,
+                    "bubbles" => e.bubbles = true,
+                    _ => {}
+                }
+            }
         }
+        e
     }
-    map
+
+    pub fn any(self) -> bool {
+        self.snow || self.embers || self.rain || self.petals || self.bubbles
+    }
 }
 
 fn to_color(c: Rgb) -> Color {
@@ -220,13 +293,18 @@ impl Theme {
             Some(own("logo_mid", LOGO[1])),
             Some(own("logo_end", LOGO[2])),
         ];
+        let main_fg = get("main_fg");
+        let effect = |k: &str, default: Rgb| to_color(user.get(k).copied().flatten().or(default));
         Theme {
             name: name.to_string(),
+            effects: Effects::default(),
+            effect_fg: effect("effect_fg", main_fg),
+            effect_alt: effect("effect_alt", get("hi_fg")),
             error: to_color(Some(own("error", ERROR))),
             logo_text: to_color(Some(own("logo_text", LOGO_TEXT))),
             logo,
             main_bg,
-            main_fg: to_color(get("main_fg")),
+            main_fg: to_color(main_fg),
             title: to_color(get("title")),
             hi_fg: to_color(get("hi_fg")),
             selected_bg: to_color(get("selected_bg")),
@@ -244,6 +322,13 @@ impl Theme {
         }
     }
 
+    /// A theme from the text of its file: colours plus effects.
+    pub fn from_text(name: &str, text: &str, use_background: bool) -> Theme {
+        let mut t = Theme::from_map(name, &parse_theme_file(text), use_background);
+        t.effects = Effects::parse(text);
+        t
+    }
+
     pub fn builtin_default(use_background: bool) -> Theme {
         Theme::from_map("Default", &HashMap::new(), use_background)
     }
@@ -253,7 +338,7 @@ impl Theme {
         BUILTIN
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map(|(n, text)| Theme::from_map(n, &parse_theme_file(text), use_background))
+            .map(|(n, text)| Theme::from_text(n, text, use_background))
     }
 
     /// Logo / Esc menu gradient colour at `t` (0 = start, 1 = end).
@@ -264,7 +349,7 @@ impl Theme {
     pub fn load(path: &Path, use_background: bool) -> anyhow::Result<Theme> {
         let contents = std::fs::read_to_string(path)?;
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("theme");
-        Ok(Theme::from_map(name, &parse_theme_file(&contents), use_background))
+        Ok(Theme::from_text(name, &contents, use_background))
     }
 
     /// Visualizer gradient colour at height fraction `t` (0 = bottom, 1 = top).
@@ -404,6 +489,59 @@ mod tests {
         assert_eq!(d.logo_color(1.0), Color::Rgb(0xff, 0x00, 0x7f));
         assert_eq!(text_on(Color::Rgb(0xf5, 0xc2, 0xe7)), Color::Rgb(0x11, 0x11, 0x1b));
         assert_eq!(text_on(Color::Rgb(0x6b, 0x1f, 0xfc)), Color::Rgb(0xff, 0xff, 0xff));
+    }
+
+    #[test]
+    fn effects_come_from_the_theme_file() {
+        let e = Effects::parse("theme[effect]=\"snow, embers\"\ntheme[main_bg]=\"#000000\"");
+        assert!(e.snow && e.embers);
+        assert!(!Effects::parse("theme[effect]=\"crows\"").any());
+        for (name, want) in [
+            ("akatsuki", Effects::default()),
+            (
+                "christmas_frost",
+                Effects {
+                    snow: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "christmas_fireplace",
+                Effects {
+                    embers: true,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            assert_eq!(Theme::builtin(name, true).unwrap().effects, want, "{name}");
+        }
+        // Effect keys aren't colours btop or pova would trip over.
+        assert!(!parse_theme_file("theme[effect]=\"snow\"").contains_key("effect"));
+    }
+
+    #[test]
+    fn new_themes_are_built_in_and_listed() {
+        let dir = crate::app::test_paths().config_dir;
+        let names: Vec<String> = list_themes(&dir).into_iter().map(|(n, _)| n).collect();
+        for n in [
+            "akatsuki",
+            "akatsuki_ash",
+            "akatsuki_dawn",
+            "akatsuki_blood",
+            "christmas_classic",
+            "christmas_candy_cane",
+            "christmas_frost",
+            "christmas_fireplace",
+            "synthwave",
+            "matrix",
+            "sakura",
+            "deep_sea",
+        ] {
+            assert!(names.iter().any(|x| x == n), "{n} missing");
+            let t = Theme::builtin(n, true).unwrap();
+            assert!(matches!(t.main_bg, Color::Rgb(..)), "{n}");
+            assert_eq!(t.effects.any(), !n.starts_with("akatsuki") && n != "synthwave", "{n}");
+        }
     }
 
     #[test]

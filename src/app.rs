@@ -309,6 +309,7 @@ pub enum MenuItem {
     Notifications,
     MediaControls,
     Crossfade,
+    ThemeEffects,
     SigninAge,
     Account,
     Help,
@@ -316,7 +317,7 @@ pub enum MenuItem {
 }
 
 impl MenuItem {
-    pub const ALL: [MenuItem; 12] = [
+    pub const ALL: [MenuItem; 13] = [
         MenuItem::Themes,
         MenuItem::VizMode,
         MenuItem::Autoplay,
@@ -325,6 +326,7 @@ impl MenuItem {
         MenuItem::Notifications,
         MenuItem::MediaControls,
         MenuItem::Crossfade,
+        MenuItem::ThemeEffects,
         MenuItem::SigninAge,
         MenuItem::Account,
         MenuItem::Help,
@@ -343,6 +345,7 @@ impl MenuItem {
                 | MenuItem::MediaControls
                 | MenuItem::Crossfade
                 | MenuItem::SigninAge
+                | MenuItem::ThemeEffects
         )
     }
 }
@@ -568,6 +571,7 @@ pub struct App {
     picked_notifications: Option<bool>,
     picked_media_controls: Option<bool>,
     picked_signin_age: Option<bool>,
+    picked_theme_effects: Option<bool>,
     /// When the saved cookie was written (the sign-in time), while signed in.
     pub signed_in_at: Option<std::time::SystemTime>,
     /// The sign-in age last drawn, so the corner redraws when it changes.
@@ -651,6 +655,7 @@ impl App {
         cfg.media_controls = state.media_controls.unwrap_or(cfg.media_controls);
         cfg.crossfade = state.crossfade.unwrap_or(cfg.crossfade);
         cfg.show_signin_age = state.show_signin_age.unwrap_or(cfg.show_signin_age);
+        cfg.theme_effects = state.theme_effects.unwrap_or(cfg.theme_effects);
         let theme_name = state.theme.clone().unwrap_or_else(|| cfg.theme.clone());
         let theme = theme::load_named(&paths.config_dir, &theme_name, cfg.theme_background);
         let volume = state.volume.unwrap_or(cfg.volume).min(100) as f64;
@@ -717,6 +722,7 @@ impl App {
             picked_notifications: state.notifications,
             picked_media_controls: state.media_controls,
             picked_signin_age: state.show_signin_age,
+            picked_theme_effects: state.theme_effects,
             signed_in_at: None,
             signin_shown: None,
             mpris_last: None,
@@ -788,6 +794,7 @@ impl App {
             MenuItem::Notifications => format!("Notifications  ‹ {} ›", on_off(self.cfg.notifications)),
             MenuItem::MediaControls => format!("Media controls ‹ {} ›", on_off(self.cfg.media_controls)),
             MenuItem::Crossfade => format!("Crossfade      ‹ {} ›", self.cfg.crossfade.label()),
+            MenuItem::ThemeEffects => format!("Theme effects  ‹ {} ›", on_off(self.cfg.theme_effects)),
             MenuItem::SigninAge => format!("Sign-in age    ‹ {} ›", on_off(self.cfg.show_signin_age)),
             MenuItem::Account => if self.logged_in { "Sign out" } else { "Sign in" }.into(),
             MenuItem::Help => "Help".into(),
@@ -805,6 +812,14 @@ impl App {
                 self.cfg.normalize_loudness = !self.cfg.normalize_loudness;
                 self.picked_loudness = Some(self.cfg.normalize_loudness);
                 self.player(PlayerCmd::SetNormalize(self.cfg.normalize_loudness));
+                self.save_state();
+            }
+            MenuItem::ThemeEffects => {
+                self.cfg.theme_effects = !self.cfg.theme_effects;
+                self.picked_theme_effects = Some(self.cfg.theme_effects);
+                if self.cfg.theme_effects && !self.theme.effects.any() {
+                    self.flash("This theme has no effects; the Christmas themes do", false);
+                }
                 self.save_state();
             }
             MenuItem::SigninAge => {
@@ -939,6 +954,7 @@ impl App {
             media_controls: self.picked_media_controls,
             crossfade: self.picked_crossfade,
             show_signin_age: self.picked_signin_age,
+            theme_effects: self.picked_theme_effects,
         }
         .save(&self.paths.state_file());
     }

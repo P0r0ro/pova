@@ -211,6 +211,8 @@ pub struct Config {
     pub rtl_text: RtlText,
     /// Show how long pova has been signed in, next to "signed in".
     pub show_signin_age: bool,
+    /// Animated touches some themes have (snow, sparks, rain, petals, bubbles).
+    pub theme_effects: bool,
     /// Action name -> key(s), e.g. `next = ["N", "ctrl+right"]`.
     pub keys: HashMap<String, Vec<String>>,
     pub viz: VizConfig,
@@ -234,6 +236,7 @@ impl Default for Config {
             crossfade: Crossfade::Off,
             rtl_text: RtlText::Auto,
             show_signin_age: true,
+            theme_effects: true,
             keys: HashMap::new(),
             viz: VizConfig::default(),
         }
@@ -315,6 +318,7 @@ pub struct State {
     pub media_controls: Option<bool>,
     pub crossfade: Option<Crossfade>,
     pub show_signin_age: Option<bool>,
+    pub theme_effects: Option<bool>,
 }
 
 impl State {

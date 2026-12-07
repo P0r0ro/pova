@@ -2,6 +2,7 @@
 
 mod banner;
 mod bidi;
+mod effects;
 pub use bidi::set_mode as set_rtl_text;
 mod kitty_fix;
 mod overlay;
@@ -307,6 +308,9 @@ fn draw_viz(f: &mut Frame, app: &mut App, area: Rect) -> usize {
         },
         inner,
     );
+    if app.cfg.theme_effects && app.theme.effects.any() {
+        effects::draw(f.buffer_mut(), inner, &app.theme, effects::now());
+    }
     bars_needed(inner.width, app.viz_mode, bw, sp)
 }
 
