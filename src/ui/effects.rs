@@ -129,7 +129,12 @@ const GLYPHS: &[char] = &[
 fn rain(buf: &mut Buffer, area: Rect, theme: &Theme, t: f64) {
     let (w, h) = (area.width as f64, area.height as f64);
     let n = (w / 3.0).clamp(2.0, 60.0) as u32;
-    let fade_to = theme.main_bg;
+    // Fade into the background; with the terminal's own background
+    // (`theme_background = false`) there's no colour to blend with, so black.
+    let fade_to = match theme.main_bg {
+        c @ Color::Rgb(..) => c,
+        _ => Color::Rgb(0, 0, 0),
+    };
     for i in 0..n {
         let x = (rand(i, 1) * w) as i32;
         let speed = 6.0 + rand(i, 2) * 8.0;
