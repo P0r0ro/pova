@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Regional YouTube consent.** If anonymous access needs a consent choice,
+  pova opens YouTube's consent page and resumes without requiring Google sign-in.
+
 ## 1.5.0 — twelve new themes, with snow, sparks, rain, petals and bubbles
 
 - **New themes.** Four Akatsuki themes (`akatsuki`, `akatsuki_ash`,
