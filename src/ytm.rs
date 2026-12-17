@@ -1,7 +1,7 @@
 //! YouTube Music actor (ytmapi-rs). Every request runs as its own task and
 //! reports back through [`YtmEvent`]s.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use futures::StreamExt;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -149,6 +149,13 @@ pub enum YtmEvent {
     },
     /// A background poll while waiting for browser sign-in didn't find a login yet.
     AuthPollPending,
+    /// YouTube requires regional consent; pova opened a browser and is waiting
+    /// for the consent-only cookie to appear.
+    ConsentWaiting {
+        browser_opened: bool,
+    },
+    /// Consent was accepted and the anonymous client connected successfully.
+    ConsentAccepted,
     Loaded {
         token: u64,
         title: String,
@@ -362,7 +369,7 @@ pub async fn run(cookie_file: PathBuf, mut reqs: UnboundedReceiver<YtmReq>, even
                                     message: None,
                                 });
                                 if matches!(client, Some(Client::Auth(_))) {
-                                    client = YtMusic::new_unauthenticated().await.ok().map(Client::Anon);
+                                    client = connect_unauthenticated(&cookie_file, &events).await;
                                 }
                             }
                             Err(e) => {
@@ -434,9 +441,7 @@ pub async fn run(cookie_file: PathBuf, mut reqs: UnboundedReceiver<YtmReq>, even
                         logged_in: false,
                         message: Some(SIGNED_OUT.into()),
                     });
-                    if let Ok(yt) = YtMusic::new_unauthenticated().await {
-                        client = Some(Client::Anon(yt));
-                    }
+                    client = connect_unauthenticated(&cookie_file, &events).await;
                 }
             }
             _ = watch.tick() => {
@@ -456,7 +461,7 @@ pub async fn run(cookie_file: PathBuf, mut reqs: UnboundedReceiver<YtmReq>, even
                             logged_in: false,
                             message: None,
                         });
-                        client = YtMusic::new_unauthenticated().await.ok().map(Client::Anon);
+                        client = connect_unauthenticated(&cookie_file, &events).await;
                     }
                 }
             }
@@ -522,7 +527,7 @@ fn file_stamp(path: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-async fn connect(cookie_file: &PathBuf, events: &UnboundedSender<YtmEvent>) -> Option<Client> {
+async fn connect(cookie_file: &Path, events: &UnboundedSender<YtmEvent>) -> Option<Client> {
     if cookie_file.exists() {
         match YtMusic::from_cookie_file(cookie_file).await {
             // An expired cookie often isn't refused outright: YouTube just
@@ -554,15 +559,18 @@ async fn connect(cookie_file: &PathBuf, events: &UnboundedSender<YtmEvent>) -> O
             }
         }
     }
-    match YtMusic::new_unauthenticated().await {
-        Ok(yt) => {
-            if !cookie_file.exists() {
-                let _ = events.send(YtmEvent::Auth {
-                    logged_in: false,
-                    message: None,
-                });
-            }
-            Some(Client::Anon(yt))
+    connect_unauthenticated(cookie_file, events).await
+}
+
+async fn connect_unauthenticated(cookie_file: &Path, events: &UnboundedSender<YtmEvent>) -> Option<Client> {
+    let consent_file = cookie_file.with_file_name("consent.txt");
+    let cached_consent = std::fs::read_to_string(&consent_file)
+        .ok()
+        .and_then(|raw| crate::auth::sanitize_consent_cookie_header(&raw));
+    match create_unauthenticated(cached_consent.as_deref()).await {
+        Ok(yt) => return anonymous_client_connected(cookie_file, events, yt),
+        Err(e) if is_ytcfg_parse_error(&e.to_string()) => {
+            tracing::debug!("YouTube response needs ytcfg; checking saved browser consent");
         }
         Err(e) => {
             tracing::error!("ytm connect failed: {e}");
@@ -570,9 +578,159 @@ async fn connect(cookie_file: &PathBuf, events: &UnboundedSender<YtmEvent>) -> O
                 token: None,
                 message: format!("Couldn't reach YouTube Music: {}", explain(&e.to_string()).0),
             });
-            None
+            return None;
         }
     }
+
+    let profiles = crate::auth::detect_profiles();
+    for profile in &profiles {
+        match crate::auth::extract_consent_from_browser(&profile.spec).await {
+            Ok(Some(consent)) if cached_consent.as_deref() != Some(&consent) => {
+                match create_unauthenticated(Some(&consent)).await {
+                    Ok(yt) => {
+                        cache_consent(&consent_file, &consent);
+                        tracing::info!("using YouTube consent from {}", profile.label);
+                        return anonymous_client_connected(cookie_file, events, yt);
+                    }
+                    Err(e) => tracing::debug!("consent from {} did not connect: {e}", profile.label),
+                }
+            }
+            Ok(Some(_)) | Ok(None) => {}
+            Err(e) => tracing::debug!("couldn't read consent cookies from {}: {e}", profile.label),
+        }
+    }
+
+    let Some(profile) = profiles.first() else {
+        return consent_failed(events, "No browser profile was detected.");
+    };
+    let consent_url = match discover_consent_url().await {
+        Ok(url) => url,
+        Err(e) => {
+            tracing::warn!("couldn't determine YouTube consent URL: {e}");
+            return consent_failed(
+                events,
+                "Pova couldn't retrieve YouTube's consent redirect. Open the consent link from the latest pova.log entry.",
+            );
+        }
+    };
+    tracing::info!("YouTube consent is required at {}", consent_url);
+    let browser_opened = crate::auth::open_url_in_browser(&profile.spec, consent_url.as_str());
+    let _ = events.send(YtmEvent::ConsentWaiting { browser_opened });
+    if !browser_opened {
+        return consent_failed(
+            events,
+            "Couldn't open a browser. Open music.youtube.com and accept its consent prompt, then restart pova.",
+        );
+    }
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5 * 60);
+    let mut next_notice = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let consent = match crate::auth::extract_consent_from_browser(&profile.spec).await {
+            Ok(Some(consent)) if cached_consent.as_deref() != Some(&consent) => Some(consent),
+            Ok(Some(_)) | Ok(None) => None,
+            Err(e) => {
+                tracing::debug!("couldn't read consent cookies from {}: {e}", profile.label);
+                None
+            }
+        };
+        if let Some(consent) = consent {
+            match create_unauthenticated(Some(&consent)).await {
+                Ok(yt) => {
+                    cache_consent(&consent_file, &consent);
+                    tracing::info!("YouTube consent accepted in {}", profile.label);
+                    let _ = events.send(YtmEvent::ConsentAccepted);
+                    return anonymous_client_connected(cookie_file, events, yt);
+                }
+                Err(e) => tracing::debug!("consent from {} did not connect: {e}", profile.label),
+            }
+        }
+        if tokio::time::Instant::now() >= next_notice {
+            let _ = events.send(YtmEvent::ConsentWaiting { browser_opened: true });
+            next_notice = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        }
+    }
+    consent_failed(
+        events,
+        "Consent wasn't detected within five minutes. Accept it in the browser and restart pova.",
+    )
+}
+
+fn anonymous_client_connected(
+    cookie_file: &Path,
+    events: &UnboundedSender<YtmEvent>,
+    yt: YtMusic<NoAuthToken>,
+) -> Option<Client> {
+    if !cookie_file.exists() {
+        let _ = events.send(YtmEvent::Auth {
+            logged_in: false,
+            message: None,
+        });
+    }
+    Some(Client::Anon(yt))
+}
+
+fn cache_consent(path: &std::path::Path, consent: &str) {
+    if let Err(e) = crate::auth::write_cookie_file(path, consent) {
+        tracing::warn!("couldn't cache YouTube consent cookie: {e}");
+    }
+}
+
+fn consent_failed(events: &UnboundedSender<YtmEvent>, reason: &str) -> Option<Client> {
+    let message = format!("YouTube requires regional consent. {reason} No Google sign-in is needed.");
+    tracing::warn!("{message}");
+    let _ = events.send(YtmEvent::Failed { token: None, message });
+    None
+}
+
+fn is_ytcfg_parse_error(raw: &str) -> bool {
+    raw.contains("Unable to parse ytcfg")
+}
+
+async fn discover_consent_url() -> anyhow::Result<reqwest::Url> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let response = client
+        .get(crate::auth::YTM_SIGN_IN_URL)
+        .header(
+            reqwest::header::USER_AGENT,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0",
+        )
+        .header("X-Origin", crate::auth::YTM_SIGN_IN_URL)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .send()
+        .await?;
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .ok_or_else(|| anyhow::anyhow!("YouTube did not return a redirect location"))?
+        .to_str()?;
+    let url = response.url().join(location)?;
+    if !is_youtube_consent_url(&url) {
+        anyhow::bail!("redirect target is not a YouTube consent page");
+    }
+    Ok(url)
+}
+
+fn is_youtube_consent_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("consent.youtube.com")
+}
+
+async fn create_unauthenticated(consent_cookie: Option<&str>) -> anyhow::Result<YtMusic<NoAuthToken>> {
+    let Some(cookie) = consent_cookie else {
+        return Ok(YtMusic::new_unauthenticated().await?);
+    };
+
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(reqwest::header::COOKIE, reqwest::header::HeaderValue::from_str(cookie)?);
+    let http = reqwest::Client::builder()
+        .http2_max_header_list_size(64 * 1024)
+        .default_headers(headers)
+        .build()?;
+    let client = ytmapi_rs::Client::new_from_reqwest_client(http);
+    Ok(ytmapi_rs::YtMusicBuilder::new_with_client(client).build().await?)
 }
 
 /// Run one request. The flag is true when YouTube Music rejected the login.
@@ -1417,7 +1575,23 @@ mod tests {
 
 #[cfg(test)]
 mod correction_tests {
-    use super::{explain, find_correction};
+    use super::{explain, find_correction, is_youtube_consent_url};
+
+    #[test]
+    fn only_https_youtube_consent_redirects_are_opened() {
+        assert!(is_youtube_consent_url(
+            &reqwest::Url::parse("https://consent.youtube.com/m?continue=https%3A%2F%2Fmusic.youtube.com").unwrap()
+        ));
+        assert!(!is_youtube_consent_url(
+            &reqwest::Url::parse("https://music.youtube.com/").unwrap()
+        ));
+        assert!(!is_youtube_consent_url(
+            &reqwest::Url::parse("https://consent.youtube.com.example.org/").unwrap()
+        ));
+        assert!(!is_youtube_consent_url(
+            &reqwest::Url::parse("http://consent.youtube.com/").unwrap()
+        ));
+    }
 
     #[test]
     fn finds_did_you_mean_query() {

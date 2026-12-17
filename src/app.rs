@@ -2063,6 +2063,17 @@ impl App {
                     w.next_poll = Instant::now() + AUTH_POLL_INTERVAL;
                 }
             }
+            YtmEvent::ConsentWaiting { browser_opened } => {
+                let message = if browser_opened {
+                    "YouTube needs consent. Accept it in the browser; pova will continue without sign-in."
+                } else {
+                    "YouTube needs consent. Accept it in a browser; pova will continue without sign-in."
+                };
+                self.flash(message, true);
+            }
+            YtmEvent::ConsentAccepted => {
+                self.flash("YouTube consent accepted; continuing without sign-in.", false);
+            }
             YtmEvent::Loaded { token, title, items } => {
                 if self.logged_in {
                     // Signed-in lists carry the user's like status; remember it.
@@ -4338,6 +4349,19 @@ mod resolve_tests {
 
     fn drain<T>(rx: &mut UnboundedReceiver<T>) -> Vec<T> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn consent_notice_is_replaced_after_acceptance() {
+        let mut h = harness();
+        h.app.on_ytm(YtmEvent::ConsentWaiting { browser_opened: true });
+        assert!(h.app.flash.as_ref().unwrap().text.contains("Accept it in the browser"));
+
+        h.app.on_ytm(YtmEvent::ConsentAccepted);
+        assert_eq!(
+            h.app.flash.as_ref().unwrap().text,
+            "YouTube consent accepted; continuing without sign-in."
+        );
     }
 
     fn press(app: &mut App, code: KeyCode) {

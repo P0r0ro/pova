@@ -3,6 +3,13 @@
 Search, playback, radio and lyrics all work without an account. Sign in to
 get your library, liked songs, history, and the ♥ next to songs you've liked.
 
+If YouTube redirects anonymous requests to its regional consent page, pova
+looks for only the `SOCS` and `CONSENT` cookies in detected browser profiles.
+It stores those separately in `~/.config/pova/consent.txt` (mode `600`); they
+do not grant account access. If no consent choice is already stored, pova opens
+YouTube in the default browser and waits for you to accept; it then continues
+without sign-in.
+
 pova signs in the same way your browser does: with your YouTube Music
 cookies. There's no OAuth app and no password prompt. You just let pova borrow
 the login your browser already has.

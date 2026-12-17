@@ -55,6 +55,11 @@ impl std::error::Error for ExtractError {}
 /// given) matching `spec`, or the system default browser when `spec` is empty.
 /// Detached with null stdio so the TUI is never disturbed.
 pub fn open_in_browser(spec: &str) -> bool {
+    open_url_in_browser(spec, YTM_SIGN_IN_URL)
+}
+
+/// Open a URL in the browser/profile selected by `spec`.
+pub fn open_url_in_browser(spec: &str, url: &str) -> bool {
     let trimmed = spec.trim();
     let (head, profile) = match trimmed.split_once(':') {
         Some((h, p)) => (h, Some(p.split("::").next().unwrap_or(p).trim())),
@@ -106,7 +111,7 @@ pub fn open_in_browser(spec: &str) -> bool {
                 cmd.arg(format!("--profile-directory={prof}"));
             }
             if cmd
-                .arg(YTM_SIGN_IN_URL)
+                .arg(url)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -119,7 +124,7 @@ pub fn open_in_browser(spec: &str) -> bool {
     }
     if which("xdg-open").is_some() {
         return std::process::Command::new("xdg-open")
-            .arg(YTM_SIGN_IN_URL)
+            .arg(url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -802,7 +807,43 @@ pub async fn extract_from_browser(spec: &str) -> Result<String, ExtractError> {
     }
 }
 
+/// Extract only YouTube consent cookies from a browser profile. These cookies
+/// do not authenticate a Google account.
+pub async fn extract_consent_from_browser(spec: &str) -> Result<Option<String>, ExtractError> {
+    let spec = validate_browser_spec(spec).map_err(|e| ExtractError::Other(e.to_string()))?;
+    if which("yt-dlp").is_none() {
+        return Err(ExtractError::Other(
+            "yt-dlp is not installed, so pova can't read browser cookies automatically.".into(),
+        ));
+    }
+
+    match extract_consent_once(&spec).await {
+        Ok(Some(cookie)) => Ok(Some(cookie)),
+        Ok(None) | Err(ExtractError::NotSignedIn { .. }) => {
+            if let Some((head, path)) = spec.split_once(':')
+                && path.starts_with('/')
+                && matches!(head.split('+').next(), Some("brave" | "chrome" | "vivaldi" | "edge"))
+            {
+                let alt = format!("chromium:{path}");
+                return extract_consent_once(&alt).await;
+            }
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 async fn extract_once(spec: &str) -> Result<String, ExtractError> {
+    let jar_text = export_cookie_jar(spec).await?;
+    parse_netscape_jar(&jar_text, spec)
+}
+
+async fn extract_consent_once(spec: &str) -> Result<Option<String>, ExtractError> {
+    let jar_text = export_cookie_jar(spec).await?;
+    Ok(parse_netscape_consent_jar(&jar_text))
+}
+
+async fn export_cookie_jar(spec: &str) -> Result<String, ExtractError> {
     let tmp = TempJar::new().map_err(|e| ExtractError::Other(e.to_string()))?;
 
     // Current yt-dlp opens YoutubeDL and saves the extracted cookie jar on exit
@@ -815,7 +856,7 @@ async fn extract_once(spec: &str) -> Result<String, ExtractError> {
         Ok(s) if !s.trim().is_empty() => s,
         _ => return Err(ExtractError::Other(explain_extract_error(spec, &stderr))),
     };
-    parse_netscape_jar(&jar_text, spec)
+    Ok(jar_text)
 }
 
 async fn run_ytdlp_export(spec: &str, jar: &Path) -> anyhow::Result<String> {
@@ -948,6 +989,70 @@ pub fn parse_netscape_jar(text: &str, source_label: &str) -> Result<String, Extr
         header.push(';');
     }
     Ok(header)
+}
+
+/// Parse only consent state for youtube.com, deliberately excluding account
+/// cookies such as SAPISID and SID.
+pub fn parse_netscape_consent_jar(text: &str) -> Option<String> {
+    let mut jar: HashMap<String, String> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.strip_prefix("#HttpOnly_").unwrap_or(raw_line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 7 {
+            continue;
+        }
+        let domain = fields[0].trim_start_matches('.');
+        let name = fields[5].trim();
+        let value = fields[6].trim();
+        if !matches!(name, "SOCS" | "CONSENT")
+            || !(domain == "youtube.com" || domain.ends_with(".youtube.com"))
+            || value.is_empty()
+            || name.chars().any(char::is_control)
+            || value.chars().any(char::is_control)
+        {
+            continue;
+        }
+        if !jar.contains_key(name) {
+            order.push(name.to_string());
+        }
+        if domain == "music.youtube.com" || !jar.contains_key(name) {
+            jar.insert(name.to_string(), value.to_string());
+        }
+    }
+
+    (!order.is_empty()).then(|| {
+        order
+            .iter()
+            .filter_map(|name| jar.get(name).map(|value| format!("{name}={value}")))
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
+/// Keep only consent cookie names from a cached Cookie header.
+pub fn sanitize_consent_cookie_header(raw: &str) -> Option<String> {
+    let mut cookies = Vec::new();
+    for pair in raw.split(';') {
+        let (name, value) = pair.trim().split_once('=')?;
+        let name = name.trim();
+        let value = value.trim();
+        if matches!(name, "SOCS" | "CONSENT")
+            && !value.is_empty()
+            && !value.chars().any(char::is_control)
+            && !cookies
+                .iter()
+                .any(|cookie: &String| cookie.starts_with(&format!("{name}=")))
+        {
+            cookies.push(format!("{name}={value}"));
+        }
+    }
+    (!cookies.is_empty()).then(|| cookies.join("; "))
 }
 
 /// Clean and validate a manually pasted `Cookie` header value.
@@ -1167,6 +1272,30 @@ music.youtube.com\tFALSE\t/\tTRUE\t2000000000\tPREF\tmusic_specific
         let jar = ".youtube.com\tTRUE\t/\tTRUE\t2000000000\tVISITOR_INFO1_LIVE\tabc\n";
         let err = parse_netscape_jar(jar, "chrome").unwrap_err().to_string();
         assert!(err.contains("No YouTube Music login found in chrome"));
+    }
+
+    #[test]
+    fn consent_cookie_parser_keeps_only_youtube_consent_cookies() {
+        let jar = "\
+.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSOCS\tgeneric
+music.youtube.com\tFALSE\t/\tTRUE\t2000000000\tSOCS\tmusic
+.youtube.com\tTRUE\t/\tTRUE\t2000000000\tCONSENT\taccepted
+.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSAPISID\taccount_secret
+.google.com\tTRUE\t/\tTRUE\t2000000000\tSOCS\tother_domain
+";
+        assert_eq!(
+            parse_netscape_consent_jar(jar).as_deref(),
+            Some("SOCS=music; CONSENT=accepted")
+        );
+    }
+
+    #[test]
+    fn cached_consent_header_discards_account_cookies() {
+        assert_eq!(
+            sanitize_consent_cookie_header("SAPISID=secret; SOCS=socs_value; CONSENT=consent_value").as_deref(),
+            Some("SOCS=socs_value; CONSENT=consent_value")
+        );
+        assert_eq!(sanitize_consent_cookie_header("SAPISID=secret"), None);
     }
 
     #[test]

@@ -266,6 +266,12 @@ opens pova. If pova is already running, it signs in right away with no
 restart. Treat `cookie.txt` like a password. See
 [docs/signing-in.md](docs/signing-in.md) for browser profiles and manual paste.
 
+If YouTube requires a regional consent choice, pova looks for only the
+`SOCS`/`CONSENT` cookies in detected browser profiles and caches those
+separately in `~/.config/pova/consent.txt` (mode `600`). These do not sign you
+in. If no consent choice is already stored, pova opens YouTube in the default
+browser and waits for you to accept; it then continues without sign-in.
+
 ## Meet the cat
 
 <p align="center">
