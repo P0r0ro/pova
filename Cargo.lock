@@ -2441,7 +2441,7 @@ dependencies = [
 
 [[package]]
 name = "pova"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "anyhow",
  "ar-reshaper",

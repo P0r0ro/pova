@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.2 — a heads-up when yt-dlp is out of date
 
 - **pova tells you when yt-dlp is out of date.** YouTube changes often, and an
   old yt-dlp is the most common reason songs fail to play, but distributions
