@@ -181,8 +181,10 @@ months to package it. Until then, some songs fail with "no audio or video data
 played" or get skipped, which looks like pova is broken.
 
 That's why pova checks how old your yt-dlp is when it starts (its version is
-its release date). If it's more than two months old, pova tells you once, and
-mentions it again whenever a song fails to play.
+its release date). If it's more than 90 days old, the point where yt-dlp itself
+warns that it's out of date, pova tells you once, and mentions it again
+whenever a song fails to play. (pova hides yt-dlp's own warnings, so you
+wouldn't see that one otherwise.)
 
 To get a current yt-dlp without waiting for your distribution:
 

@@ -11,9 +11,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::process::Command;
 
-/// Older than this and pova suggests updating. yt-dlp releases every few
-/// weeks; two months usually means at least one YouTube fix is missing.
-pub const STALE_AFTER_DAYS: i64 = 60;
+/// Older than this and pova suggests updating. Same as yt-dlp's own
+/// "older than 90 days" warning (yt-dlp guarantees a stable release at least
+/// every 90 days), which pova never shows: it runs yt-dlp with `--no-warnings`.
+pub const STALE_AFTER_DAYS: i64 = 90;
 
 /// The installed yt-dlp's version (`yt-dlp --version`), or None if it
 /// couldn't be run.
@@ -117,8 +118,8 @@ mod tests {
     #[test]
     fn stale_only_past_the_threshold() {
         let now = at(2026, 12, 19);
-        assert_eq!(stale("2026.10.21", now), None); // 59 days
-        assert_eq!(stale("2026.10.19", now), Some(("2026.10.19".into(), 61)));
+        assert_eq!(stale("2026.09.20", now), None); // 90 days
+        assert_eq!(stale("2026.09.19", now), Some(("2026.09.19".into(), 91)));
         assert_eq!(stale("2024.04.09", now).map(|s| s.1 > 900), Some(true));
     }
 
