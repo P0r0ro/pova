@@ -362,7 +362,7 @@ pub async fn run(cookie_file: PathBuf, mut reqs: UnboundedReceiver<YtmReq>, even
                                     message: None,
                                 });
                                 if matches!(client, Some(Client::Auth(_))) {
-                                    client = YtMusic::new_unauthenticated().await.ok().map(Client::Anon);
+                                    client = new_anon().await.ok().map(Client::Anon);
                                 }
                             }
                             Err(e) => {
@@ -434,7 +434,7 @@ pub async fn run(cookie_file: PathBuf, mut reqs: UnboundedReceiver<YtmReq>, even
                         logged_in: false,
                         message: Some(SIGNED_OUT.into()),
                     });
-                    if let Ok(yt) = YtMusic::new_unauthenticated().await {
+                    if let Ok(yt) = new_anon().await {
                         client = Some(Client::Anon(yt));
                     }
                 }
@@ -456,7 +456,7 @@ pub async fn run(cookie_file: PathBuf, mut reqs: UnboundedReceiver<YtmReq>, even
                             logged_in: false,
                             message: None,
                         });
-                        client = YtMusic::new_unauthenticated().await.ok().map(Client::Anon);
+                        client = new_anon().await.ok().map(Client::Anon);
                     }
                 }
             }
@@ -554,7 +554,7 @@ async fn connect(cookie_file: &PathBuf, events: &UnboundedSender<YtmEvent>) -> O
             }
         }
     }
-    match YtMusic::new_unauthenticated().await {
+    match new_anon().await {
         Ok(yt) => {
             if !cookie_file.exists() {
                 let _ = events.send(YtmEvent::Auth {
@@ -574,6 +574,31 @@ async fn connect(cookie_file: &PathBuf, events: &UnboundedSender<YtmEvent>) -> O
         }
     }
 }
+
+/// A signed-out YouTube Music client.
+///
+/// In the EU, UK and EEA, YouTube redirects a first visit without a consent
+/// cookie to consent.youtube.com, so ytmapi-rs can't read the visitor ID and
+/// nothing works signed out. `SOCS=CAI` is the "reject all" consent choice
+/// (yt-dlp and ytmusicapi send the same); elsewhere it's simply ignored.
+async fn new_anon() -> ytmapi_rs::Result<YtMusic<NoAuthToken>> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::COOKIE,
+        reqwest::header::HeaderValue::from_static(CONSENT_COOKIE),
+    );
+    let http = reqwest::Client::builder()
+        // music.youtube.com's response headers exceed reqwest's 16 KiB default.
+        .http2_max_header_list_size(64 * 1024)
+        .default_headers(headers)
+        .build()
+        .map_err(ytmapi_rs::Error::from)?;
+    ytmapi_rs::YtMusicBuilder::new_with_client(ytmapi_rs::Client::new_from_reqwest_client(http))
+        .build()
+        .await
+}
+
+const CONSENT_COOKIE: &str = "SOCS=CAI";
 
 /// Run one request. The flag is true when YouTube Music rejected the login.
 async fn handle(client: &Client, req: YtmReq) -> (YtmEvent, bool) {
@@ -1351,7 +1376,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn live_api() {
-        let client = Client::Anon(YtMusic::new_unauthenticated().await.unwrap());
+        let client = Client::Anon(new_anon().await.unwrap());
         let songs = search(&client, SearchFilter::Songs, "daft punk get lucky")
             .await
             .unwrap();
