@@ -579,6 +579,8 @@ pub struct App {
     /// explain failing songs.
     pub ytdlp_stale: Option<(String, i64)>,
     ytdlp_noticed: Option<String>,
+    /// The stale-yt-dlp notice is waiting for another message box to close.
+    ytdlp_notice_pending: bool,
     /// When the saved cookie was written (the sign-in time), while signed in.
     pub signed_in_at: Option<std::time::SystemTime>,
     /// The sign-in age last drawn, so the corner redraws when it changes.
@@ -732,6 +734,7 @@ impl App {
             picked_theme_effects: state.theme_effects,
             ytdlp_stale: None,
             ytdlp_noticed: state.ytdlp_noticed,
+            ytdlp_notice_pending: false,
             signed_in_at: None,
             signin_shown: None,
             mpris_last: None,
@@ -977,16 +980,29 @@ impl App {
         let Some(version) = version else { return };
         tracing::info!("yt-dlp {version}");
         self.ytdlp_stale = crate::ytdlp::stale(&version, std::time::SystemTime::now());
-        if let Some((v, age)) = self.ytdlp_stale.clone()
-            && self.ytdlp_noticed.as_deref() != Some(v.as_str())
-        {
-            self.flash(crate::ytdlp::notice(&v, age), true);
-            if let Some(f) = self.flash.as_mut() {
-                f.notice = true;
-            }
-            self.ytdlp_noticed = Some(v);
-            self.save_state();
+        self.ytdlp_notice_pending = self
+            .ytdlp_stale
+            .as_ref()
+            .is_some_and(|(v, _)| self.ytdlp_noticed.as_deref() != Some(v.as_str()));
+        self.show_ytdlp_notice();
+    }
+
+    /// Show the stale-yt-dlp notice once no other message box is open, so it
+    /// never hides a startup error (and is only remembered once shown).
+    fn show_ytdlp_notice(&mut self) {
+        if !self.ytdlp_notice_pending || self.flash.as_ref().is_some_and(|f| f.error) {
+            return;
         }
+        let Some((v, age)) = self.ytdlp_stale.clone() else {
+            return;
+        };
+        self.ytdlp_notice_pending = false;
+        self.flash(crate::ytdlp::notice(&v, age), true);
+        if let Some(f) = self.flash.as_mut() {
+            f.notice = true;
+        }
+        self.ytdlp_noticed = Some(v);
+        self.save_state();
     }
 
     /// How long pova has been signed in, for the corner of box 2 ("1d 5h"),
@@ -1057,6 +1073,7 @@ impl App {
             self.flash = None;
             self.dirty = true;
         }
+        self.show_ytdlp_notice();
         std::mem::take(&mut self.dirty)
     }
 
@@ -4704,6 +4721,20 @@ mod resolve_tests {
         });
         let text = &h.app.flash.as_ref().unwrap().text;
         assert!(text.contains("updating it usually fixes this"), "{text}");
+    }
+
+    #[test]
+    fn ytdlp_notice_waits_for_an_open_error() {
+        let mut h = harness();
+        h.app.flash("Unknown key in [keys]: foo", true);
+        h.app.on_ytdlp_version(Some("2020.01.01".into()));
+        assert!(h.app.flash.as_ref().unwrap().text.contains("Unknown key"));
+        assert!(h.app.ytdlp_noticed.is_none());
+
+        h.app.flash = None; // closed with esc
+        h.app.show_ytdlp_notice();
+        assert!(h.app.flash.as_ref().unwrap().notice);
+        assert_eq!(h.app.ytdlp_noticed.as_deref(), Some("2020.01.01"));
     }
 
     #[test]
