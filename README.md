@@ -116,7 +116,7 @@ sudo apt install ./pova_1.5.1-1_amd64.deb
 ```
 
 On older releases such as Ubuntu 22.04, the distro's yt-dlp is often too old
-for YouTube. If songs won't start, get a current one with `pipx install yt-dlp`.
+for YouTube. If songs won't start, see [Songs won't play](#songs-wont-play).
 
 ### AppImage
 
@@ -172,6 +172,43 @@ sudo pacman -S mpv yt-dlp pipewire-audio nodejs          # Arch
 | `nodejs` or `deno` | lets yt-dlp solve YouTube's JavaScript challenge |
 | `pw-record`, `pw-dump` (PipeWire tools) | capturing pova's audio for the visualizer |
 | `btop` (optional) | about 40 extra themes |
+
+### Songs won't play
+
+Almost always, the cause is an old yt-dlp. YouTube changes its site every few
+weeks, and yt-dlp ships a fix within days, but distributions can take weeks or
+months to package it. Until then, some songs fail with "no audio or video data
+played" or get skipped, which looks like pova is broken.
+
+That's why pova checks how old your yt-dlp is when it starts (its version is
+its release date). If it's more than two months old, pova tells you once, and
+mentions it again whenever a song fails to play.
+
+To get a current yt-dlp without waiting for your distribution:
+
+```sh
+pipx install yt-dlp     # installs into ~/.local/bin, ahead of the system copy
+pipx upgrade yt-dlp     # later, to stay current
+yt-dlp --version        # check which one you now have
+```
+
+When your distribution catches up, `pipx uninstall yt-dlp` takes you back to
+its copy. Arch and other rolling distributions usually ship a current yt-dlp,
+so there a normal system update is enough.
+
+If songs still fail:
+
+- Install `nodejs` or `deno`. yt-dlp needs one of them for YouTube's
+  JavaScript challenge.
+- **"Sign in to confirm you're not a bot"** in `~/.cache/pova/pova.log` means
+  YouTube is challenging requests from your connection. It happens more often
+  on VPNs and shared networks. pova retries each song another way first, so
+  you'll usually just notice a slower start. If it happens all the time, try
+  without the VPN or wait a while. Signing in to pova doesn't change this:
+  yt-dlp doesn't use pova's login.
+- If a current yt-dlp doesn't help, check
+  [yt-dlp's issues](https://github.com/yt-dlp/yt-dlp/issues): when YouTube
+  breaks something, it's usually reported there within hours.
 
 ### Play something
 
