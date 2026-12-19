@@ -319,6 +319,8 @@ pub struct State {
     pub crossfade: Option<Crossfade>,
     pub show_signin_age: Option<bool>,
     pub theme_effects: Option<bool>,
+    /// The stale yt-dlp version pova last warned about, so it says so once.
+    pub ytdlp_noticed: Option<String>,
 }
 
 impl State {

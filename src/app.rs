@@ -413,6 +413,9 @@ impl HitMap {
 pub struct Flash {
     pub text: String,
     pub error: bool,
+    /// Shown in the box like an error, but titled "notice", in the theme's
+    /// highlight colour: something worth reading, not something broken.
+    pub notice: bool,
     pub until: Instant,
 }
 
@@ -572,6 +575,12 @@ pub struct App {
     picked_media_controls: Option<bool>,
     picked_signin_age: Option<bool>,
     picked_theme_effects: Option<bool>,
+    /// The installed yt-dlp and its age in days, when it's old enough to
+    /// explain failing songs.
+    pub ytdlp_stale: Option<(String, i64)>,
+    ytdlp_noticed: Option<String>,
+    /// The stale-yt-dlp notice is waiting for another message box to close.
+    ytdlp_notice_pending: bool,
     /// When the saved cookie was written (the sign-in time), while signed in.
     pub signed_in_at: Option<std::time::SystemTime>,
     /// The sign-in age last drawn, so the corner redraws when it changes.
@@ -723,6 +732,9 @@ impl App {
             picked_media_controls: state.media_controls,
             picked_signin_age: state.show_signin_age,
             picked_theme_effects: state.theme_effects,
+            ytdlp_stale: None,
+            ytdlp_noticed: state.ytdlp_noticed,
+            ytdlp_notice_pending: false,
             signed_in_at: None,
             signin_shown: None,
             mpris_last: None,
@@ -764,6 +776,7 @@ impl App {
         self.flash = Some(Flash {
             text,
             error,
+            notice: false,
             until: Instant::now() + Duration::from_secs(secs),
         });
         self.dirty = true;
@@ -955,8 +968,41 @@ impl App {
             crossfade: self.picked_crossfade,
             show_signin_age: self.picked_signin_age,
             theme_effects: self.picked_theme_effects,
+            ytdlp_noticed: self.ytdlp_noticed.clone(),
         }
         .save(&self.paths.state_file());
+    }
+
+    /// The installed yt-dlp's version, once known. An old one gets a notice
+    /// the first time pova sees that version, and a hint on every song that
+    /// fails to play.
+    pub fn on_ytdlp_version(&mut self, version: Option<String>) {
+        let Some(version) = version else { return };
+        tracing::info!("yt-dlp {version}");
+        self.ytdlp_stale = crate::ytdlp::stale(&version, std::time::SystemTime::now());
+        self.ytdlp_notice_pending = self
+            .ytdlp_stale
+            .as_ref()
+            .is_some_and(|(v, _)| self.ytdlp_noticed.as_deref() != Some(v.as_str()));
+        self.show_ytdlp_notice();
+    }
+
+    /// Show the stale-yt-dlp notice once no other message box is open, so it
+    /// never hides a startup error (and is only remembered once shown).
+    fn show_ytdlp_notice(&mut self) {
+        if !self.ytdlp_notice_pending || self.flash.as_ref().is_some_and(|f| f.error) {
+            return;
+        }
+        let Some((v, age)) = self.ytdlp_stale.clone() else {
+            return;
+        };
+        self.ytdlp_notice_pending = false;
+        self.flash(crate::ytdlp::notice(&v, age), true);
+        if let Some(f) = self.flash.as_mut() {
+            f.notice = true;
+        }
+        self.ytdlp_noticed = Some(v);
+        self.save_state();
     }
 
     /// How long pova has been signed in, for the corner of box 2 ("1d 5h"),
@@ -1027,6 +1073,7 @@ impl App {
             self.flash = None;
             self.dirty = true;
         }
+        self.show_ytdlp_notice();
         std::mem::take(&mut self.dirty)
     }
 
@@ -1955,8 +2002,16 @@ impl App {
                     self.load_started = None;
                     self.consecutive_errors += 1;
                     let what = self.current().map(|t| t.title.clone()).unwrap_or_default();
+                    let hint = self
+                        .ytdlp_stale
+                        .as_ref()
+                        .map(|(_, age)| crate::ytdlp::hint(*age))
+                        .unwrap_or_default();
                     self.flash(
-                        format!("Can't play {what}: {}", error.unwrap_or_else(|| "unknown error".into())),
+                        format!(
+                            "Can't play {what}: {}{hint}",
+                            error.unwrap_or_else(|| "unknown error".into())
+                        ),
                         true,
                     );
                     // mpv goes idle next; skip to a different track unless every
@@ -4643,6 +4698,51 @@ mod resolve_tests {
             "{cmds:?}"
         );
         assert_eq!(h.app.queue.current, Some(0));
+    }
+
+    #[test]
+    fn old_ytdlp_is_mentioned_once_and_on_failed_songs() {
+        let mut h = harness();
+        h.app.on_ytdlp_version(Some("2020.01.01".into()));
+        let flash = h.app.flash.as_ref().unwrap();
+        assert!(flash.text.contains("Your yt-dlp (2020.01.01) is"));
+        assert!(flash.notice);
+
+        // The same version again (next start): no second notice.
+        h.app.flash = None;
+        h.app.on_ytdlp_version(Some("2020.01.01".into()));
+        assert!(h.app.flash.is_none());
+
+        h.app.queue.replace(vec![track("a"), track("b")], 0);
+        h.app.play_index(0);
+        h.app.on_player(PlayerEvent::EndFile {
+            reason: "error".into(),
+            error: Some("no audio or video data played".into()),
+        });
+        let text = &h.app.flash.as_ref().unwrap().text;
+        assert!(text.contains("updating it usually fixes this"), "{text}");
+    }
+
+    #[test]
+    fn ytdlp_notice_waits_for_an_open_error() {
+        let mut h = harness();
+        h.app.flash("Unknown key in [keys]: foo", true);
+        h.app.on_ytdlp_version(Some("2020.01.01".into()));
+        assert!(h.app.flash.as_ref().unwrap().text.contains("Unknown key"));
+        assert!(h.app.ytdlp_noticed.is_none());
+
+        h.app.flash = None; // closed with esc
+        h.app.show_ytdlp_notice();
+        assert!(h.app.flash.as_ref().unwrap().notice);
+        assert_eq!(h.app.ytdlp_noticed.as_deref(), Some("2020.01.01"));
+    }
+
+    #[test]
+    fn fresh_ytdlp_says_nothing() {
+        let mut h = harness();
+        h.app.on_ytdlp_version(Some("2999.01.01".into()));
+        assert!(h.app.flash.is_none());
+        assert!(h.app.ytdlp_stale.is_none());
     }
 
     #[test]

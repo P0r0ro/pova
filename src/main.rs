@@ -17,6 +17,7 @@ mod resolve;
 mod theme;
 mod ui;
 mod viz;
+mod ytdlp;
 mod ytm;
 
 use std::io::{self, Write};
@@ -500,6 +501,10 @@ async fn run(cli: Cli, cfg: Config, paths: Paths, state: State) -> anyhow::Resul
         app.flash("Visualizer needs PipeWire tools (pw-record / pw-dump)", false);
     }
 
+    // How old yt-dlp is, checked in the background so startup doesn't wait.
+    let mut ytdlp_check = tokio::spawn(ytdlp::installed_version());
+    let mut ytdlp_checked = false;
+
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_secs_f64(1.0 / 60.0));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -526,6 +531,10 @@ async fn run(cli: Cli, cfg: Config, paths: Paths, state: State) -> anyhow::Resul
                 Some(ev) = art_rx.recv() => app.on_art(ev),
                 Some(ev) = resolve_rx.recv() => app.on_resolved(ev),
                 Some(ev) = fader_ev_rx.recv() => app.on_fader(ev),
+                v = &mut ytdlp_check, if !ytdlp_checked => {
+                    ytdlp_checked = true;
+                    app.on_ytdlp_version(v.ok().flatten());
+                }
                 Some(req) = control_rx.recv() => {
                     let answer = app.on_control(req.command);
                     let _ = req.reply.send(answer);

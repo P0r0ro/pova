@@ -170,7 +170,11 @@ fn draw_error(f: &mut Frame, app: &mut App) {
     let Some(flash) = app.flash.as_ref().filter(|f| f.error) else {
         return;
     };
-    let err = app.theme.error;
+    let (err, title) = if flash.notice {
+        (app.theme.hi_fg, "notice")
+    } else {
+        (app.theme.error, "error")
+    };
     let area = f.area();
     if area.width < 20 || area.height < 5 {
         return;
@@ -193,7 +197,7 @@ fn draw_error(f: &mut Frame, app: &mut App) {
         .style(Style::new().bg(t.main_bg).fg(t.main_fg))
         .title(Line::from(vec![
             Span::styled("─┐", Style::new().fg(err)),
-            Span::styled("error", Style::new().fg(err).add_modifier(Modifier::BOLD)),
+            Span::styled(title, Style::new().fg(err).add_modifier(Modifier::BOLD)),
             Span::styled("┌", Style::new().fg(err)),
         ]))
         .title_bottom(
