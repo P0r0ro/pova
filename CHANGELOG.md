@@ -4,10 +4,10 @@
 
 - **pova tells you when yt-dlp is out of date.** YouTube changes often, and an
   old yt-dlp is the most common reason songs fail to play, but distributions
-  can be months behind. If yours is more than two months old, pova says so
-  once at startup and adds a hint whenever a song fails. The README has a new
-  "Songs won't play" section with how to get a current yt-dlp and what else
-  to try.
+  can be months behind. If yours is more than 90 days old (when yt-dlp itself
+  would warn), pova says so once at startup and adds a hint whenever a song
+  fails. The README has a new "Songs won't play" section with how to get a
+  current yt-dlp and what else to try.
 
 ## 1.5.1 — works signed out in the EU
 
