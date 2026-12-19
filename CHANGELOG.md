@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: nothing worked signed out in the EU, UK and EEA.** YouTube sent
+  pova's first request to its cookie-consent page, so search and playback
+  failed until you signed in. pova now answers it the way yt-dlp does, with
+  the "reject all" choice, so there's nothing to click.
+
 ## 1.5.0 — twelve new themes, with snow, sparks, rain, petals and bubbles
 
 - **New themes.** Four Akatsuki themes (`akatsuki`, `akatsuki_ash`,
