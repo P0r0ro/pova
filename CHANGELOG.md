@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.1 — works signed out in the EU
 
 - **Fixed: nothing worked signed out in the EU, UK and EEA.** YouTube sent
   pova's first request to its cookie-consent page, so search and playback
