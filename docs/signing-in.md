@@ -3,6 +3,9 @@
 Search, playback, radio and lyrics all work without an account. Sign in to
 get your library, liked songs, history, and the ♥ next to songs you've liked.
 
+Signed-out mode also works out of the box in the EU, UK, and EEA (since 1.5.1,
+pova sends YouTube's "reject all" consent cookie automatically).
+
 pova signs in the same way your browser does: with your YouTube Music
 cookies. There's no OAuth app and no password prompt. You just let pova borrow
 the login your browser already has.
