@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/ratatui/awesome-ratatui#music-and-audio"><img src="https://awesome.re/mentioned-badge.svg" alt="Mentioned in Awesome Ratatui"></a>
+  <a href="https://appimage.github.io/pova/"><img src="https://img.shields.io/badge/AppImage-listed%20in%20the%20catalog-1d9bd1" alt="Listed in the AppImage catalog"></a>
 </p>
 
 <p align="center">
@@ -121,7 +122,8 @@ for YouTube. If songs won't start, see [Songs won't play](#songs-wont-play).
 ### AppImage
 
 One file that runs on any distro. You install pova's helpers yourself
-([see below](#the-helpers-pova-needs)).
+([see below](#the-helpers-pova-needs)). It is also listed in the
+[AppImage catalog](https://appimage.github.io/pova/).
 
 ```sh
 curl -LO https://github.com/P0r0ro/pova/releases/download/v1.5.2/pova-v1.5.2-x86_64.AppImage
