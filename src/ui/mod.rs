@@ -913,6 +913,88 @@ mod tests {
         assert!(runs > 0, "art not drawn");
     }
 
+    /// The app on the Now Playing tab with its cover encoded and drawn once.
+    fn app_with_art(protocol: ratatui_image::picker::ProtocolType) -> (App, Terminal<TestBackend>) {
+        use ratatui_image::picker::Picker;
+        use ratatui_image::thread::ThreadProtocol;
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(protocol);
+        let (tx, mut rx) = unbounded_channel();
+        let mut app = app();
+        app.tab = Tab::NowPlaying;
+        let mut proto = ThreadProtocol::new(tx, None);
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 90])));
+        proto.replace_protocol(picker.new_resize_protocol(img));
+        app.picker = Some(picker);
+        app.art = Some(proto);
+        app.art_loading = false;
+        let mut term = Terminal::new(TestBackend::new(150, 42)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        let done = rx.try_recv().unwrap().resize_encode().unwrap();
+        assert!(app.art.as_mut().unwrap().update_resized_protocol(done));
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        (app, term)
+    }
+
+    /// Cells that hold part of an image.
+    fn image_cells(buf: &ratatui::buffer::Buffer) -> Vec<(usize, ratatui::buffer::Cell)> {
+        buf.content()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.diff_option != ratatui::buffer::CellDiffOption::None)
+            .map(|(i, c)| (i, c.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_fade_never_touches_the_album_art() {
+        use ratatui_image::picker::ProtocolType;
+        for protocol in [ProtocolType::Kitty, ProtocolType::Sixel, ProtocolType::Iterm2] {
+            let (mut app, mut term) = app_with_art(protocol);
+            let from = app.theme.clone();
+            app.target_theme = Theme::builtin("synthwave", true).unwrap();
+            let mut seen = Vec::new();
+            for t in [0.2, 0.5, 0.8] {
+                app.theme = Theme::blend(&from, &app.target_theme, t);
+                let mut cells = Vec::new();
+                term.draw(|f| {
+                    draw(f, &mut app);
+                    cells = image_cells(f.buffer_mut());
+                })
+                .unwrap();
+                assert!(cells.len() > 50, "{protocol:?}: art not drawn");
+                seen.push(cells);
+            }
+            assert!(
+                seen[0] == seen[1] && seen[1] == seen[2],
+                "{protocol:?}: art would be sent again"
+            );
+        }
+    }
+
+    #[test]
+    fn esc_menu_fits_a_small_terminal() {
+        let mut app = app();
+        app.overlay = Some(Overlay::Menu {
+            state: Default::default(),
+        });
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        let screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        for item in crate::app::MenuItem::ALL {
+            assert!(screen.contains(&app.menu_label(item)), "{item:?} is cut off");
+        }
+    }
+
     #[test]
     fn esc_menu_shows_logo_banner() {
         let mut app = app();

@@ -42,10 +42,19 @@ fn centered_msg(f: &mut Frame, area: Rect, theme: &Theme, lines: Vec<Line<'stati
     );
 }
 
+/// Give an image's cells the same colours for a whole colour change. A sixel or
+/// iTerm2 image lives in a single cell, and is sent again in full whenever
+/// that cell changes, which would be on every step.
+fn image_background(f: &mut Frame, area: Rect, target: &Theme) {
+    f.buffer_mut()
+        .set_style(area, Style::new().bg(target.main_bg).fg(target.main_fg));
+}
+
 // ───────────────────────────── now playing ─────────────────────────────
 
 pub fn now_playing(f: &mut Frame, app: &mut App, area: Rect) {
     let t = app.theme.clone();
+    let behind = app.target_theme.clone();
     let Some(track) = app.current().cloned() else {
         let k = app.keymap.hint(Action::TabSearch);
         centered_msg(
@@ -80,6 +89,7 @@ pub fn now_playing(f: &mut Frame, app: &mut App, area: Rect) {
             let ax = art_area.x + (art_area.width.saturating_sub(size.width)) / 2;
             let ay = art_area.y + (art_area.height.saturating_sub(size.height)) / 2;
             let r = Rect::new(ax, ay, size.width.min(art_area.width), size.height.min(art_area.height));
+            image_background(f, r, &behind);
             f.render_stateful_widget(StatefulImage::new().resize(Resize::Scale(None)), r, proto);
             drew = true;
         }
@@ -1226,6 +1236,7 @@ pub fn lyrics(f: &mut Frame, app: &mut App, area: Rect) {
 /// The sad pixel cat (the pova mascot) above "no lyrics".
 fn no_lyrics(f: &mut Frame, app: &mut App, body: Rect) {
     let t = app.theme.clone();
+    let behind = app.target_theme.clone();
     let msg = "no lyrics available for this track";
     // Cat image: up to 14 rows, leaving room for the message.
     let img_h = body.height.saturating_sub(3).min(14);
@@ -1239,6 +1250,7 @@ fn no_lyrics(f: &mut Frame, app: &mut App, body: Rect) {
             let y0 = body.y + body.height.saturating_sub(total_h) / 2;
             let x0 = body.x + body.width.saturating_sub(size.width) / 2;
             let r = Rect::new(x0, y0, size.width.min(body.width), size.height.min(img_h));
+            image_background(f, r, &behind);
             f.render_stateful_widget(StatefulImage::new().resize(Resize::Scale(None)), r, cat);
             f.render_widget(
                 Paragraph::new(msg)

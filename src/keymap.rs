@@ -39,6 +39,7 @@ actions! {
     DeletePlaylist => "delete_playlist", "Delete the selected / open playlist (asks first)";
     VizMode => "viz_mode", "Cycle visualizer mode";
     Themes => "themes", "Theme picker";
+    CoverColours => "cover_colors", "Colours from the album art on / off";
     Help => "help", "Show this help";
     Menu => "menu", "Back / close / main menu";
     TabNext => "tab_next", "Next tab";
@@ -221,6 +222,7 @@ fn defaults() -> Vec<(Action, &'static [&'static str])> {
         (DeletePlaylist, &["D"]),
         (VizMode, &["v"]),
         (Themes, &["t"]),
+        (CoverColours, &["T"]),
         (Help, &["?", "F1"]),
         (Menu, &["esc"]),
         (TabNext, &["tab"]),

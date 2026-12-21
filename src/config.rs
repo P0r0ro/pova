@@ -213,6 +213,8 @@ pub struct Config {
     pub show_signin_age: bool,
     /// Animated touches some themes have (snow, sparks, rain, petals, bubbles).
     pub theme_effects: bool,
+    /// Take all colours from the current song's album art instead of the theme.
+    pub cover_colors: bool,
     /// Action name -> key(s), e.g. `next = ["N", "ctrl+right"]`.
     pub keys: HashMap<String, Vec<String>>,
     pub viz: VizConfig,
@@ -237,6 +239,7 @@ impl Default for Config {
             rtl_text: RtlText::Auto,
             show_signin_age: true,
             theme_effects: true,
+            cover_colors: false,
             keys: HashMap::new(),
             viz: VizConfig::default(),
         }
@@ -319,6 +322,7 @@ pub struct State {
     pub crossfade: Option<Crossfade>,
     pub show_signin_age: Option<bool>,
     pub theme_effects: Option<bool>,
+    pub cover_colors: Option<bool>,
     /// The stale yt-dlp version pova last warned about, so it says so once.
     pub ytdlp_noticed: Option<String>,
 }

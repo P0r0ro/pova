@@ -19,7 +19,7 @@ use crate::cover::{mix, mix_rgb};
 /// A colour that may be "unset" (use the terminal default).
 pub type Rgb = Option<(u8, u8, u8)>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub name: String,
     pub main_bg: Color,
