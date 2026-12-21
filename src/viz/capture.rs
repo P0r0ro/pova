@@ -15,6 +15,9 @@ use serde_json::Value;
 
 use crate::config::VizSource;
 
+/// Our recorder's node name in the PipeWire graph.
+const RECORDER_NAME: &str = "pova-visualizer";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     /// object.serial of mpv's Stream/Output/Audio node.
@@ -32,11 +35,10 @@ pub struct CaptureConfig {
     pub client_name: String,
 }
 
-/// Look up the serial of mpv's playback stream in the PipeWire graph.
-fn find_mpv_node(client_name: &str) -> Option<u64> {
+/// Everything in the PipeWire graph right now.
+fn dump_graph() -> Option<Vec<Value>> {
     let out = Command::new("pw-dump").stderr(Stdio::null()).output().ok()?;
-    let objects: Vec<Value> = serde_json::from_slice(&out.stdout).ok()?;
-    pick_node(&objects, client_name)
+    serde_json::from_slice(&out.stdout).ok()
 }
 
 /// The playback stream named exactly `client_name`.
@@ -52,21 +54,63 @@ fn pick_node(objects: &[Value], client_name: &str) -> Option<u64> {
     })
 }
 
+/// The recorder is running but no longer connected to the stream `serial`.
+/// PipeWire drops that link for good when the output's channels change (a
+/// Bluetooth headset entering call mode); it does stay while mpv is paused.
+fn is_cut_off(objects: &[Value], serial: u64) -> bool {
+    let prop = |obj: &Value, key: &str| {
+        let v = obj.pointer("/info/props")?.get(key)?;
+        v.as_u64().or_else(|| v.as_str()?.parse().ok())
+    };
+    let id = |obj: &Value| obj.get("id").and_then(Value::as_u64);
+    let stream = objects
+        .iter()
+        .find(|o| prop(o, "object.serial") == Some(serial))
+        .and_then(id);
+    let recorder = objects
+        .iter()
+        .find(|o| {
+            o.pointer("/info/props/node.name").and_then(Value::as_str) == Some(RECORDER_NAME)
+                && prop(o, "target.object") == Some(serial)
+        })
+        .and_then(id);
+    let (Some(stream), Some(recorder)) = (stream, recorder) else {
+        return false;
+    };
+    let end = |o: &Value, key: &str| o.pointer(key).and_then(Value::as_u64);
+    !objects
+        .iter()
+        .any(|o| end(o, "/info/output-node-id") == Some(stream) && end(o, "/info/input-node-id") == Some(recorder))
+}
+
 fn find_target(cfg: &CaptureConfig) -> Option<Target> {
     match cfg.source {
         VizSource::System => Some(Target::DefaultSink),
-        VizSource::Mpv => find_mpv_node(&cfg.client_name).map(Target::Node),
+        VizSource::Mpv => pick_node(&dump_graph()?, &cfg.client_name).map(Target::Node),
     }
+}
+
+/// Is a recorder started for `target` still getting its audio?
+fn still_attached(cfg: &CaptureConfig, target: Target) -> bool {
+    let Target::Node(serial) = target else {
+        return true;
+    };
+    dump_graph().is_some_and(|g| pick_node(&g, &cfg.client_name) == Some(serial) && !is_cut_off(&g, serial))
 }
 
 fn spawn_recorder(target: Target, rate: u32) -> std::io::Result<Child> {
     let mut cmd = Command::new("pw-record");
     cmd.args(["--raw", "--format", "f32", "--channels", "2", "--latency", "10ms"])
         .args(["--rate", &rate.to_string()])
-        .args(["-P", "node.name=pova-visualizer"])
+        .args(["-P", &format!("node.name={RECORDER_NAME}")])
         .args(["-P", "media.role=Production"]);
     match target {
         Target::Node(serial) => {
+            // Without this, PipeWire moves the recorder to the default input
+            // when mpv's stream goes away: the microphone, which also switches
+            // Bluetooth headsets into call mode. With it, the recorder exits
+            // and the capture loop finds the new stream.
+            cmd.args(["-P", "node.dont-fallback=true"]);
             cmd.args(["--target", &serial.to_string()]);
         }
         Target::DefaultSink => {
@@ -150,14 +194,17 @@ pub fn run(cfg: CaptureConfig, producer: rtrb::Producer<f32>, quit: Arc<AtomicBo
                 break;
             }
             // Re-check the graph every 3s: mpv recreates its stream when the
-            // audio format changes or after going idle.
-            if ticks.is_multiple_of(30) && find_target(&cfg) != Some(target) {
+            // audio format changes or after going idle, and PipeWire can cut
+            // the recorder off when the output changes.
+            if ticks.is_multiple_of(30) && !still_attached(&cfg, target) {
                 break;
             }
         }
         let _ = child.kill();
         let _ = child.wait();
         producer = Some(reader.join().expect("reader thread"));
+        // A recorder that can't attach exits at once; don't spin on it.
+        thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -179,6 +226,27 @@ mod tests {
         assert_eq!(pick_node(&graph, "pova-222"), Some(20));
         assert_eq!(pick_node(&graph, "pova-111"), Some(10));
         assert_eq!(pick_node(&graph, "pova-333"), None);
+    }
+
+    #[test]
+    fn notices_a_recorder_that_lost_its_stream() {
+        let graph = |links: &str| -> Vec<Value> {
+            serde_json::from_str(&format!(
+                r#"[
+                {{"id":1,"info":{{"props":{{"node.name":"pova-111","object.serial":10}}}}}},
+                {{"id":2,"info":{{"props":{{"node.name":"pova-visualizer","object.serial":11,"target.object":10}}}}}},
+                {{"id":3,"info":{{"props":{{"node.name":"pova-visualizer","object.serial":12,"target.object":"99"}}}}}},
+                {{"id":4,"info":{{"props":{{"node.name":"speakers","object.serial":13}}}}}}
+                {links}]"#
+            ))
+            .unwrap()
+        };
+        let to_speakers = r#",{"id":5,"info":{"output-node-id":1,"input-node-id":4}}"#;
+        let to_us = r#",{"id":6,"info":{"output-node-id":1,"input-node-id":2}}"#;
+        assert!(!is_cut_off(&graph(&format!("{to_speakers}{to_us}")), 10));
+        assert!(is_cut_off(&graph(to_speakers), 10));
+        // Not enough known to say: leave the recorder alone.
+        assert!(!is_cut_off(&graph(to_speakers), 13));
     }
 
     #[test]
