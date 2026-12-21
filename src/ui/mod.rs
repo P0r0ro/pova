@@ -6,9 +6,11 @@ mod effects;
 pub use bidi::set_mode as set_rtl_text;
 mod kitty_fix;
 mod overlay;
+mod ripple;
 mod tabs;
 
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -118,6 +120,26 @@ fn spans_width(spans: &[Span]) -> u16 {
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) -> usize {
+    app.effects_time = effects::now();
+    let mut want_bars = draw_screen(f, app);
+    if app.ripples.is_empty() {
+        return want_bars;
+    }
+    // Draw it again in each ripple's colours and lay those over it.
+    let theme = app.theme.clone();
+    for r in app.ripples.clone() {
+        let blank = Buffer::empty(f.area());
+        let below = std::mem::replace(f.buffer_mut(), blank);
+        app.theme = r.theme.clone();
+        want_bars = draw_screen(f, app);
+        let above = std::mem::replace(f.buffer_mut(), below);
+        ripple::spread(f.buffer_mut(), &above, r.centre, app.ripple_progress(&r));
+    }
+    app.theme = theme;
+    want_bars
+}
+
+fn draw_screen(f: &mut Frame, app: &mut App) -> usize {
     app.hits = HitMap::default();
     let area = f.area();
     f.render_widget(
@@ -126,6 +148,9 @@ pub fn draw(f: &mut Frame, app: &mut App) -> usize {
     );
 
     let areas = layout(area, app.show_viz, app.show_player, app.show_controls);
+    // Now Playing sets it to the cover itself.
+    let middle = areas.player.unwrap_or(area);
+    app.art_centre = (middle.x + middle.width / 2, middle.y + middle.height / 2);
     let mut want_bars = 0;
     if let Some(r) = areas.viz {
         want_bars = draw_viz(f, app, r);
@@ -313,7 +338,7 @@ fn draw_viz(f: &mut Frame, app: &mut App, area: Rect) -> usize {
         inner,
     );
     if app.cfg.theme_effects && app.theme.effects.any() {
-        effects::draw(f.buffer_mut(), inner, &app.theme, effects::now());
+        effects::draw(f.buffer_mut(), inner, &app.theme, app.effects_time);
     }
     bars_needed(inner.width, app.viz_mode, bw, sp)
 }
@@ -976,6 +1001,69 @@ mod tests {
                 "{protocol:?}: art would be sent again"
             );
         }
+    }
+
+    #[test]
+    fn a_ripple_spreads_from_the_cover_and_never_touches_it() {
+        use ratatui_image::picker::ProtocolType;
+        for protocol in [ProtocolType::Kitty, ProtocolType::Sixel, ProtocolType::Iterm2] {
+            let (mut app, mut term) = app_with_art(protocol);
+            let old = app.theme.clone();
+            let new = Theme::builtin("synthwave", true).unwrap();
+            assert_ne!(old.main_bg, new.main_bg);
+            app.start_ripple(new.clone());
+            let (cx, cy) = app.art_centre;
+            assert!(cx > 75, "starts from the cover, on the right");
+            let mut images = Vec::new();
+            for (t, middle_new, corner_new) in [(0.0, false, false), (0.6, true, false), (1.0, true, true)] {
+                app.set_ripple_progress(t);
+                let mut buf = Buffer::default();
+                term.draw(|f| {
+                    draw(f, &mut app);
+                    buf = f.buffer_mut().clone();
+                })
+                .unwrap();
+                assert_eq!(app.theme, old, "the colours below it stay");
+                // Just below the art, and the corner farthest from it.
+                let below_art = (cy..42)
+                    .map(|y| &buf[(cx, y)])
+                    .find(|c| c.diff_option == ratatui::buffer::CellDiffOption::None && c.bg != Color::Reset)
+                    .unwrap();
+                if protocol == ProtocolType::Kitty {
+                    let want = if middle_new { new.main_bg } else { old.main_bg };
+                    assert_eq!(below_art.bg, want, "next to the cover at {t}");
+                }
+                let want = if corner_new { new.main_bg } else { old.main_bg };
+                assert_eq!(buf[(0, 41)].bg, want, "far corner at {t}");
+                images.push(image_cells(&buf));
+            }
+            assert!(images[0].len() > 50, "{protocol:?}: art not drawn");
+            assert!(
+                images.windows(2).all(|w| w[0] == w[1]),
+                "{protocol:?}: art would be sent again"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finished_ripple_looks_like_the_new_theme() {
+        let mut app = app();
+        let new = Theme::builtin("synthwave", true).unwrap();
+        let screen = |app: &mut App| {
+            let mut term = Terminal::new(TestBackend::new(150, 42)).unwrap();
+            term.draw(|f| {
+                draw(f, app);
+            })
+            .unwrap();
+            term.backend().buffer().clone()
+        };
+        screen(&mut app);
+        app.start_ripple(new.clone());
+        app.set_ripple_progress(1.0);
+        let rippled = screen(&mut app);
+        app.ripples.clear();
+        app.theme = new;
+        assert_eq!(rippled, screen(&mut app));
     }
 
     #[test]

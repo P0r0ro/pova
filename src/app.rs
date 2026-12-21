@@ -12,7 +12,7 @@ use ratatui_image::thread::ThreadProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::art::{ArtEvent, ArtReq};
-use crate::config::{Config, Paths, Session, State, VizMode};
+use crate::config::{Config, CoverChange, Paths, Session, State, VizMode};
 use crate::cover::{self, Palette};
 use crate::keymap::{Action, Keymap};
 use crate::lyrics::{Lyrics, LyricsEvent, LyricsReq};
@@ -304,6 +304,7 @@ impl Confirmed {
 pub enum MenuItem {
     Themes,
     CoverColours,
+    CoverChange,
     VizMode,
     Autoplay,
     AlbumArt,
@@ -319,9 +320,10 @@ pub enum MenuItem {
 }
 
 impl MenuItem {
-    pub const ALL: [MenuItem; 14] = [
+    pub const ALL: [MenuItem; 15] = [
         MenuItem::Themes,
         MenuItem::CoverColours,
+        MenuItem::CoverChange,
         MenuItem::VizMode,
         MenuItem::Autoplay,
         MenuItem::AlbumArt,
@@ -341,6 +343,7 @@ impl MenuItem {
         matches!(
             self,
             MenuItem::CoverColours
+                | MenuItem::CoverChange
                 | MenuItem::VizMode
                 | MenuItem::Autoplay
                 | MenuItem::AlbumArt
@@ -353,6 +356,19 @@ impl MenuItem {
         )
     }
 }
+
+/// One ripple on its way across the screen.
+#[derive(Clone)]
+pub struct Ripple {
+    /// The colours it brings.
+    pub theme: Theme,
+    /// Where it started (column, row).
+    pub centre: (u16, u16),
+    started: Instant,
+}
+
+/// Ripples running at once; quick skips past this finish the oldest early.
+const MAX_RIPPLES: usize = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Hit {
@@ -518,6 +534,12 @@ pub struct App {
     colour_change: Option<(Theme, Instant)>,
     /// The last step of a colour change.
     colour_step: Instant,
+    /// Ripples spreading over `theme`, oldest first.
+    pub ripples: Vec<Ripple>,
+    /// The middle of the album art (or of its box) when last drawn.
+    pub art_centre: (u16, u16),
+    /// The clock of the theme effects, read once per frame.
+    pub effects_time: f64,
     pub keymap: Keymap,
     pub tab: Tab,
     pub show_viz: bool,
@@ -591,6 +613,7 @@ pub struct App {
     picked_signin_age: Option<bool>,
     picked_theme_effects: Option<bool>,
     picked_cover_colors: Option<bool>,
+    picked_cover_change: Option<crate::config::CoverChange>,
     /// The installed yt-dlp and its age in days, when it's old enough to
     /// explain failing songs.
     pub ytdlp_stale: Option<(String, i64)>,
@@ -682,6 +705,7 @@ impl App {
         cfg.show_signin_age = state.show_signin_age.unwrap_or(cfg.show_signin_age);
         cfg.theme_effects = state.theme_effects.unwrap_or(cfg.theme_effects);
         cfg.cover_colors = state.cover_colors.unwrap_or(cfg.cover_colors);
+        cfg.cover_change = state.cover_change.unwrap_or(cfg.cover_change);
         let theme_name = state.theme.clone().unwrap_or_else(|| cfg.theme.clone());
         let theme = theme::load_named(&paths.config_dir, &theme_name, cfg.theme_background);
         let volume = state.volume.unwrap_or(cfg.volume).min(100) as f64;
@@ -692,6 +716,9 @@ impl App {
             cover: None,
             colour_change: None,
             colour_step: Instant::now(),
+            ripples: Vec::new(),
+            art_centre: (0, 0),
+            effects_time: 0.0,
             keymap,
             tab: Tab::NowPlaying,
             show_viz: state.show_viz.unwrap_or(true),
@@ -755,6 +782,7 @@ impl App {
             picked_signin_age: state.show_signin_age,
             picked_theme_effects: state.theme_effects,
             picked_cover_colors: state.cover_colors,
+            picked_cover_change: state.cover_change,
             ytdlp_stale: None,
             ytdlp_noticed: state.ytdlp_noticed,
             ytdlp_notice_pending: false,
@@ -824,6 +852,7 @@ impl App {
         match item {
             MenuItem::Themes => format!("Theme          ‹ {} ›", self.chosen_theme.name),
             MenuItem::CoverColours => format!("Cover colours  ‹ {} ›", on_off(self.cfg.cover_colors)),
+            MenuItem::CoverChange => format!("Colour change  ‹ {} ›", self.cfg.cover_change.label()),
             MenuItem::VizMode => format!("Visualizer     ‹ {} ›", self.viz_mode.label()),
             MenuItem::Autoplay => format!("Autoplay       ‹ {} ›", on_off(self.cfg.autoplay)),
             MenuItem::AlbumArt => format!("Album art      ‹ {} ›", on_off(self.cfg.album_art)),
@@ -843,6 +872,7 @@ impl App {
         match item {
             MenuItem::Themes => self.open_themes(),
             MenuItem::CoverColours => self.toggle_cover_colours(),
+            MenuItem::CoverChange => self.next_cover_change(forward),
             MenuItem::Account => self.open_account_action(),
             MenuItem::Help => self.overlay = Some(Overlay::Help { scroll: 0 }),
             MenuItem::Quit => self.quit = true,
@@ -994,6 +1024,7 @@ impl App {
             show_signin_age: self.picked_signin_age,
             theme_effects: self.picked_theme_effects,
             cover_colors: self.picked_cover_colors,
+            cover_change: self.picked_cover_change,
             ytdlp_noticed: self.ytdlp_noticed.clone(),
         }
         .save(&self.paths.state_file());
@@ -3179,6 +3210,7 @@ impl App {
             }
             Themes => self.open_themes(),
             CoverColours => self.toggle_cover_colours(),
+            CoverChange => self.next_cover_change(true),
             Help => self.overlay = Some(Overlay::Help { scroll: 0 }),
             Menu => self.back_or_menu(),
             TabNext | TabPrev => {
@@ -3660,6 +3692,25 @@ impl App {
         );
     }
 
+    /// Switch between fade and ripple, and show the new one straight away.
+    fn next_cover_change(&mut self, forward: bool) {
+        let was = self.cfg.cover_change;
+        self.cfg.cover_change = if forward { was.next() } else { was.prev() };
+        self.picked_cover_change = Some(self.cfg.cover_change);
+        self.save_state();
+        let label = self.cfg.cover_change.label();
+        if self.cfg.cover_colors {
+            self.flash(format!("Colour change: {label}"), false);
+            if !matches!(self.overlay, Some(Overlay::Themes { .. })) {
+                self.show_colours(self.chosen_theme.clone());
+                self.change_colours();
+            }
+        } else {
+            let key = self.keymap.hint(Action::CoverColours);
+            self.flash(format!("Colour change: {label} (press {key} for cover colours)"), false);
+        }
+    }
+
     fn set_cover_colours(&mut self, on: bool) {
         self.cfg.cover_colors = on;
         self.picked_cover_colors = Some(on);
@@ -3686,20 +3737,56 @@ impl App {
         if target == self.target_theme {
             return;
         }
-        self.target_theme = target;
-        self.colour_change = Some((self.theme.clone(), Instant::now()));
+        self.target_theme = target.clone();
+        let started = Instant::now();
+        match self.cfg.cover_change {
+            CoverChange::Fade => {
+                if let Some(last) = self.ripples.pop() {
+                    self.ripples.clear();
+                    self.theme = last.theme;
+                }
+                self.colour_change = Some((self.theme.clone(), started));
+            }
+            // A ripple still on its way keeps going; this one follows it.
+            CoverChange::Ripple => {
+                self.colour_change = None;
+                if self.ripples.len() == MAX_RIPPLES {
+                    self.theme = self.ripples.remove(0).theme;
+                }
+                self.ripples.push(Ripple {
+                    theme: target,
+                    centre: self.art_centre,
+                    started,
+                });
+            }
+        }
     }
 
     /// Show these colours right away.
     fn show_colours(&mut self, theme: Theme) {
         self.colour_change = None;
+        self.ripples.clear();
         self.target_theme = theme.clone();
         self.theme = theme;
         self.dirty = true;
     }
 
+    /// How far a ripple has come, 0 to 1. Moves only with the colour steps, so
+    /// frames drawn in between (the visualizer's) don't repaint its edge.
+    pub fn ripple_progress(&self, r: &Ripple) -> f32 {
+        let gone = self.colour_step.saturating_duration_since(r.started);
+        (gone.as_secs_f32() / cover::CHANGE.as_secs_f32()).min(1.0)
+    }
+
     /// Move a colour change along; redraws only when a step is due.
     fn step_colours(&mut self) {
+        if !self.ripples.is_empty() && self.colour_step.elapsed() >= cover::STEP {
+            self.colour_step = Instant::now();
+            while self.ripples.first().is_some_and(|r| self.ripple_progress(r) >= 1.0) {
+                self.theme = self.ripples.remove(0).theme;
+            }
+            self.dirty = true;
+        }
         let Some((from, started)) = &self.colour_change else {
             return;
         };
@@ -3711,6 +3798,24 @@ impl App {
             self.theme = Theme::blend(from, &self.target_theme, cover::ease(t));
             self.dirty = true;
         }
+    }
+
+    #[cfg(test)]
+    pub fn start_ripple(&mut self, theme: Theme) {
+        self.target_theme = theme.clone();
+        self.ripples.push(Ripple {
+            theme,
+            centre: self.art_centre,
+            started: self.colour_step,
+        });
+    }
+
+    /// Put the newest ripple this far along.
+    #[cfg(test)]
+    pub fn set_ripple_progress(&mut self, t: f32) {
+        self.colour_step = Instant::now();
+        let started = self.colour_step - cover::CHANGE.mul_f32(t);
+        self.ripples.last_mut().expect("a ripple").started = started;
     }
 
     fn preview_theme(&mut self) {
@@ -5157,6 +5262,56 @@ mod resolve_tests {
         cover_arrives(app, [20, 40, 230]);
         assert_eq!(app.theme, shown);
         assert_eq!(app.colour_change.as_ref().unwrap().0, shown);
+    }
+
+    #[test]
+    fn ripples_follow_each_other_and_end_on_the_newest_cover() {
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace((0..8).map(|i| track(&format!("s{i}"))).collect(), 0);
+        app.play_index(0);
+        // The key works before cover colours are on, and is remembered.
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(app.cfg.cover_change, CoverChange::Ripple);
+        assert!(app.ripples.is_empty());
+        let saved = State::load(&app.paths.state_file());
+        assert_eq!(saved.cover_change, Some(CoverChange::Ripple));
+
+        press(app, KeyCode::Char('T'));
+        cover_arrives(app, [220, 20, 30]);
+        let chosen = app.theme.clone();
+        assert_eq!(app.ripples.len(), 1);
+        // Skipping quickly: each cover sends its own, up to a limit.
+        for i in 1..7 {
+            app.play_index(i);
+            cover_arrives(app, [20, 30 * i as u8, 230 - 30 * i as u8]);
+        }
+        assert_eq!(app.ripples.len(), MAX_RIPPLES);
+        assert_ne!(app.theme, chosen);
+        for r in &mut app.ripples {
+            r.started -= cover::CHANGE;
+        }
+        app.colour_step -= cover::STEP;
+        app.tick();
+        assert!(app.ripples.is_empty());
+        assert_eq!(app.theme, app.target_theme);
+        assert_eq!(app.theme, app.wanted_colours());
+
+        // Done: nothing keeps redrawing.
+        app.dirty = false;
+        app.colour_step -= cover::STEP;
+        assert!(!app.tick());
+
+        // Switching replays the change; the theme picker stops it.
+        press(app, KeyCode::Char('T'));
+        press(app, KeyCode::Char('T'));
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert!(app.ripples.is_empty() && app.colour_change.is_some());
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert!(app.ripples.len() == 1 && app.colour_change.is_none());
+        press(app, KeyCode::Char('t'));
+        assert!(app.ripples.is_empty());
+        assert_eq!(app.theme, app.chosen_theme);
     }
 
     #[test]

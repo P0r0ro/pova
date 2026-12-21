@@ -80,6 +80,7 @@ pub fn now_playing(f: &mut Frame, app: &mut App, area: Rect) {
     if app.cfg.album_art && art_h >= 4 {
         let art_w = (art_h * 2).min(area.width);
         let art_area = Rect::new(area.x + (area.width - art_w) / 2, area.y, art_w, art_h);
+        app.art_centre = (art_area.x + art_w / 2, art_area.y + art_h / 2);
         let mut drew = false;
         if let Some(proto) = app.art.as_mut()
             && !app.art_loading
