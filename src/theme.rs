@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use ratatui::style::Color;
 
+use crate::cover::{mix, mix_rgb};
+
 /// A colour that may be "unset" (use the terminal default).
 pub type Rgb = Option<(u8, u8, u8)>;
 
@@ -341,6 +343,71 @@ impl Theme {
             .map(|(n, text)| Theme::from_text(n, text, use_background))
     }
 
+    /// The same theme with one gradient for the visualizer, progress bar and logo.
+    pub fn with_gradients(mut self, stops: [(u8, u8, u8); 3]) -> Theme {
+        let stops = stops.map(Some);
+        (self.viz, self.progress, self.logo) = (stops, stops, stops);
+        self
+    }
+
+    /// The colours on the way from `a` to `b` (`t` from 0 to 1). The name and
+    /// effects are `b`'s.
+    pub fn blend(a: &Theme, b: &Theme, t: f32) -> Theme {
+        let c = |f: fn(&Theme) -> Color| mix(f(a), f(b), t);
+        // Gradients may leave stops out, so blend what they look like.
+        let g = |f: fn(&Theme, f32) -> Color| {
+            [0.0, 0.5, 1.0].map(|at| match mix(f(a, at), f(b, at), t) {
+                Color::Rgb(r, g, b) => Some((r, g, b)),
+                _ => None,
+            })
+        };
+        Theme {
+            name: b.name.clone(),
+            effects: b.effects,
+            main_bg: c(|t| t.main_bg),
+            main_fg: c(|t| t.main_fg),
+            title: c(|t| t.title),
+            hi_fg: c(|t| t.hi_fg),
+            selected_bg: c(|t| t.selected_bg),
+            selected_fg: c(|t| t.selected_fg),
+            inactive_fg: c(|t| t.inactive_fg),
+            graph_text: c(|t| t.graph_text),
+            meter_bg: c(|t| t.meter_bg),
+            div_line: c(|t| t.div_line),
+            box_viz: c(|t| t.box_viz),
+            box_player: c(|t| t.box_player),
+            box_controls: c(|t| t.box_controls),
+            accent: c(|t| t.accent),
+            error: c(|t| t.error),
+            logo_text: c(|t| t.logo_text),
+            effect_fg: c(|t| t.effect_fg),
+            effect_alt: c(|t| t.effect_alt),
+            viz: g(Theme::viz_color),
+            progress: g(Theme::progress_color),
+            logo: g(Theme::logo_color),
+        }
+    }
+
+    /// The theme with its gradients swayed towards their neighbouring colours,
+    /// `phase` radians into the drift. Unchanged at 0 and every full turn.
+    pub fn drifted(&self, phase: f32) -> Theme {
+        let amount = 0.55 * (0.5 - 0.5 * phase.cos());
+        let sway = |s: [Rgb; 3]| match s {
+            [Some(a), Some(b), Some(c)] => [
+                Some(mix_rgb(a, b, amount)),
+                Some(mix_rgb(b, c, amount)),
+                Some(mix_rgb(c, a, amount)),
+            ],
+            other => other,
+        };
+        Theme {
+            viz: sway(self.viz),
+            progress: sway(self.progress),
+            logo: sway(self.logo),
+            ..self.clone()
+        }
+    }
+
     /// Logo / Esc menu gradient colour at `t` (0 = start, 1 = end).
     pub fn logo_color(&self, t: f32) -> Color {
         gradient(&self.logo, self.hi_fg, t)
@@ -489,6 +556,23 @@ mod tests {
         assert_eq!(d.logo_color(1.0), Color::Rgb(0xff, 0x00, 0x7f));
         assert_eq!(text_on(Color::Rgb(0xf5, 0xc2, 0xe7)), Color::Rgb(0x11, 0x11, 0x1b));
         assert_eq!(text_on(Color::Rgb(0x6b, 0x1f, 0xfc)), Color::Rgb(0xff, 0xff, 0xff));
+    }
+
+    #[test]
+    fn blend_starts_and_ends_on_the_themes() {
+        for (a, b) in [("Default", "matrix"), ("catppuccin_latte", "synthwave")] {
+            let (a, b) = (Theme::builtin(a, true).unwrap(), Theme::builtin(b, true).unwrap());
+            for (t, want) in [(0.0, &a), (1.0, &b)] {
+                let got = Theme::blend(&a, &b, t);
+                assert_eq!((got.main_bg, got.hi_fg), (want.main_bg, want.hi_fg));
+                for at in [0.0, 0.5, 1.0] {
+                    assert_eq!(got.viz_color(at), want.viz_color(at));
+                    assert_eq!(got.progress_color(at), want.progress_color(at));
+                }
+            }
+            assert_eq!(b.drifted(0.0).viz_color(0.5), b.viz_color(0.5));
+            assert_ne!(b.drifted(std::f32::consts::PI).viz_color(0.5), b.viz_color(0.5));
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod art;
 mod auth;
 mod config;
 mod control;
+mod cover;
 mod keymap;
 mod lenient;
 mod lyrics;
