@@ -18,6 +18,7 @@ including any keys you've remapped.
 | `D` in Library | delete the selected or open playlist (asks yes / no first, starts on no) | | |
 | `v` | change visualizer mode | `d`, `J` `K`, `C` | queue: remove, move, clear |
 | `t` | theme picker (live preview) | `[` `]` | change search filter / library section |
+| `T` | cover colours: take the colours from the album art, on / off | `ctrl+t` | how they change: fade, ripple or drift |
 | `esc` | back, or the menu | `c` | jump to the playing track |
 | `Q` | quit | `F5` | reload the current list |
 | `z` | sleep timer | `x` | playback speed |
@@ -39,8 +40,8 @@ their natural pitch. While either is in use, the Now Playing line shows it
 
 **The Esc menu.** Like btop, pressing `esc` when there's nothing to go back
 from opens a menu with the pova logo drawn in block characters, in the logo's
-own violet-to-pink gradient. From it you pick a theme, change the visualizer
-mode, and turn autoplay, album art, even loudness, song-change
+own violet-to-pink gradient. From it you pick a theme, turn cover colours on
+and choose how they change, change the visualizer mode, and turn autoplay, album art, even loudness, song-change
 notifications, media controls, theme effects and the sign-in age on and
 off, and pick the crossfade. Your choices are saved.
 

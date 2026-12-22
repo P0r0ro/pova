@@ -6,9 +6,12 @@ mod effects;
 pub use bidi::set_mode as set_rtl_text;
 mod kitty_fix;
 mod overlay;
+mod ripple;
+pub use ripple::CloudMap;
 mod tabs;
 
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -118,6 +121,40 @@ fn spans_width(spans: &[Span]) -> u16 {
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) -> usize {
+    app.effects_time = effects::now();
+    let mut want_bars = draw_screen(f, app);
+    if app.ripples.is_empty() && app.clouds.is_none() {
+        return want_bars;
+    }
+    // Draw it again in the clouds' or each ripple's colours and lay those over it.
+    let theme = app.theme.clone();
+    for r in app.ripples.clone() {
+        let blank = Buffer::empty(f.area());
+        let below = std::mem::replace(f.buffer_mut(), blank);
+        app.theme = r.theme.clone();
+        want_bars = draw_screen(f, app);
+        let above = std::mem::replace(f.buffer_mut(), below);
+        ripple::spread(f.buffer_mut(), &above, r.centre, app.ripple_progress(&r));
+    }
+    if let Some(clouds) = app.clouds.clone() {
+        let blank = Buffer::empty(f.area());
+        let below = std::mem::replace(f.buffer_mut(), blank);
+        app.theme = clouds;
+        want_bars = draw_screen(f, app);
+        let above = std::mem::replace(f.buffer_mut(), below);
+        ripple::clouds(
+            f.buffer_mut(),
+            &above,
+            &mut app.cloud_map,
+            app.cloud_phase,
+            app.cloudless,
+        );
+    }
+    app.theme = theme;
+    want_bars
+}
+
+fn draw_screen(f: &mut Frame, app: &mut App) -> usize {
     app.hits = HitMap::default();
     let area = f.area();
     f.render_widget(
@@ -126,6 +163,10 @@ pub fn draw(f: &mut Frame, app: &mut App) -> usize {
     );
 
     let areas = layout(area, app.show_viz, app.show_player, app.show_controls);
+    app.cloudless = None;
+    // Now Playing sets it to the cover itself.
+    let middle = areas.player.unwrap_or(area);
+    app.art_centre = (middle.x + middle.width / 2, middle.y + middle.height / 2);
     let mut want_bars = 0;
     if let Some(r) = areas.viz {
         want_bars = draw_viz(f, app, r);
@@ -313,7 +354,7 @@ fn draw_viz(f: &mut Frame, app: &mut App, area: Rect) -> usize {
         inner,
     );
     if app.cfg.theme_effects && app.theme.effects.any() {
-        effects::draw(f.buffer_mut(), inner, &app.theme, effects::now());
+        effects::draw(f.buffer_mut(), inner, &app.theme, app.effects_time);
     }
     bars_needed(inner.width, app.viz_mode, bw, sp)
 }
@@ -911,6 +952,188 @@ mod tests {
             }
         }
         assert!(runs > 0, "art not drawn");
+    }
+
+    /// The app on the Now Playing tab with its cover encoded and drawn once.
+    fn app_with_art(protocol: ratatui_image::picker::ProtocolType) -> (App, Terminal<TestBackend>) {
+        use ratatui_image::picker::Picker;
+        use ratatui_image::thread::ThreadProtocol;
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(protocol);
+        let (tx, mut rx) = unbounded_channel();
+        let mut app = app();
+        app.tab = Tab::NowPlaying;
+        let mut proto = ThreadProtocol::new(tx, None);
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 90])));
+        proto.replace_protocol(picker.new_resize_protocol(img));
+        app.picker = Some(picker);
+        app.art = Some(proto);
+        app.art_loading = false;
+        let mut term = Terminal::new(TestBackend::new(150, 42)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        let done = rx.try_recv().unwrap().resize_encode().unwrap();
+        assert!(app.art.as_mut().unwrap().update_resized_protocol(done));
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        (app, term)
+    }
+
+    /// Cells that hold part of an image.
+    fn image_cells(buf: &ratatui::buffer::Buffer) -> Vec<(usize, ratatui::buffer::Cell)> {
+        buf.content()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.diff_option != ratatui::buffer::CellDiffOption::None)
+            .map(|(i, c)| (i, c.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_fade_never_touches_the_album_art() {
+        use ratatui_image::picker::ProtocolType;
+        for protocol in [ProtocolType::Kitty, ProtocolType::Sixel, ProtocolType::Iterm2] {
+            let (mut app, mut term) = app_with_art(protocol);
+            let from = app.theme.clone();
+            app.target_theme = Theme::builtin("synthwave", true).unwrap();
+            let mut seen = Vec::new();
+            for t in [0.2, 0.5, 0.8] {
+                app.theme = Theme::blend(&from, &app.target_theme, t);
+                let mut cells = Vec::new();
+                term.draw(|f| {
+                    draw(f, &mut app);
+                    cells = image_cells(f.buffer_mut());
+                })
+                .unwrap();
+                assert!(cells.len() > 50, "{protocol:?}: art not drawn");
+                seen.push(cells);
+            }
+            assert!(
+                seen[0] == seen[1] && seen[1] == seen[2],
+                "{protocol:?}: art would be sent again"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ripple_spreads_from_the_cover_and_never_touches_it() {
+        use ratatui_image::picker::ProtocolType;
+        for protocol in [ProtocolType::Kitty, ProtocolType::Sixel, ProtocolType::Iterm2] {
+            let (mut app, mut term) = app_with_art(protocol);
+            let old = app.theme.clone();
+            let new = Theme::builtin("synthwave", true).unwrap();
+            assert_ne!(old.main_bg, new.main_bg);
+            app.start_ripple(new.clone());
+            let (cx, cy) = app.art_centre;
+            assert!(cx > 75, "starts from the cover, on the right");
+            let mut images = Vec::new();
+            for (t, middle_new, corner_new) in [(0.0, false, false), (0.6, true, false), (1.0, true, true)] {
+                app.set_ripple_progress(t);
+                let mut buf = Buffer::default();
+                term.draw(|f| {
+                    draw(f, &mut app);
+                    buf = f.buffer_mut().clone();
+                })
+                .unwrap();
+                assert_eq!(app.theme, old, "the colours below it stay");
+                // Just below the art, and the corner farthest from it.
+                let below_art = (cy..42)
+                    .map(|y| &buf[(cx, y)])
+                    .find(|c| c.diff_option == ratatui::buffer::CellDiffOption::None && c.bg != Color::Reset)
+                    .unwrap();
+                if protocol == ProtocolType::Kitty {
+                    let want = if middle_new { new.main_bg } else { old.main_bg };
+                    assert_eq!(below_art.bg, want, "next to the cover at {t}");
+                }
+                let want = if corner_new { new.main_bg } else { old.main_bg };
+                assert_eq!(buf[(0, 41)].bg, want, "far corner at {t}");
+                images.push(image_cells(&buf));
+            }
+            assert!(images[0].len() > 50, "{protocol:?}: art not drawn");
+            assert!(
+                images.windows(2).all(|w| w[0] == w[1]),
+                "{protocol:?}: art would be sent again"
+            );
+        }
+    }
+
+    #[test]
+    fn clouds_move_and_never_touch_the_album_art() {
+        use ratatui_image::picker::ProtocolType;
+        for protocol in [ProtocolType::Kitty, ProtocolType::Sixel, ProtocolType::Iterm2] {
+            let (mut app, mut term) = app_with_art(protocol);
+            app.clouds = Some(Theme::builtin("synthwave", true).unwrap());
+            let mut shots = Vec::new();
+            for phase in [0.0, 1.5, 3.0] {
+                app.cloud_phase = phase;
+                term.draw(|f| {
+                    draw(f, &mut app);
+                    shots.push(f.buffer_mut().clone());
+                })
+                .unwrap();
+            }
+            assert!(image_cells(&shots[0]).len() > 50, "{protocol:?}: art not drawn");
+            for w in shots.windows(2) {
+                assert!(
+                    image_cells(&w[0]) == image_cells(&w[1]),
+                    "{protocol:?}: art would be sent again"
+                );
+                let moved = w[0].content().iter().zip(w[1].content()).filter(|(a, b)| a.bg != b.bg);
+                assert!(moved.count() > 1000, "{protocol:?}: the clouds stand still");
+            }
+            let backgrounds = |b: &Buffer| {
+                b.content()
+                    .iter()
+                    .map(|c| c.bg)
+                    .collect::<std::collections::HashSet<_>>()
+            };
+            assert!(
+                backgrounds(&shots[0]).contains(&app.theme.main_bg),
+                "gaps between the clouds"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finished_ripple_looks_like_the_new_theme() {
+        let mut app = app();
+        let new = Theme::builtin("synthwave", true).unwrap();
+        let screen = |app: &mut App| {
+            let mut term = Terminal::new(TestBackend::new(150, 42)).unwrap();
+            term.draw(|f| {
+                draw(f, app);
+            })
+            .unwrap();
+            term.backend().buffer().clone()
+        };
+        screen(&mut app);
+        app.start_ripple(new.clone());
+        app.set_ripple_progress(1.0);
+        let rippled = screen(&mut app);
+        app.ripples.clear();
+        app.theme = new;
+        assert_eq!(rippled, screen(&mut app));
+    }
+
+    #[test]
+    fn esc_menu_fits_a_small_terminal() {
+        let mut app = app();
+        app.overlay = Some(Overlay::Menu {
+            state: Default::default(),
+        });
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        let screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        for item in crate::app::MenuItem::ALL {
+            assert!(screen.contains(&app.menu_label(item)), "{item:?} is cut off");
+        }
     }
 
     #[test]

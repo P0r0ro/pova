@@ -1,6 +1,7 @@
 //! Application state and the reducer that reacts to input and actor events.
 
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -12,7 +13,8 @@ use ratatui_image::thread::ThreadProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::art::{ArtEvent, ArtReq};
-use crate::config::{Config, Paths, Session, State, VizMode};
+use crate::config::{Config, CoverChange, Paths, Session, State, VizMode};
+use crate::cover::{self, Palette};
 use crate::keymap::{Action, Keymap};
 use crate::lyrics::{Lyrics, LyricsEvent, LyricsReq};
 use crate::model::{Item, PlaylistRef, Track, video_id_from_url};
@@ -302,6 +304,8 @@ impl Confirmed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuItem {
     Themes,
+    CoverColours,
+    CoverChange,
     VizMode,
     Autoplay,
     AlbumArt,
@@ -317,8 +321,10 @@ pub enum MenuItem {
 }
 
 impl MenuItem {
-    pub const ALL: [MenuItem; 13] = [
+    pub const ALL: [MenuItem; 15] = [
         MenuItem::Themes,
+        MenuItem::CoverColours,
+        MenuItem::CoverChange,
         MenuItem::VizMode,
         MenuItem::Autoplay,
         MenuItem::AlbumArt,
@@ -337,7 +343,9 @@ impl MenuItem {
     pub fn is_setting(self) -> bool {
         matches!(
             self,
-            MenuItem::VizMode
+            MenuItem::CoverColours
+                | MenuItem::CoverChange
+                | MenuItem::VizMode
                 | MenuItem::Autoplay
                 | MenuItem::AlbumArt
                 | MenuItem::Loudness
@@ -349,6 +357,19 @@ impl MenuItem {
         )
     }
 }
+
+/// One ripple on its way across the screen.
+#[derive(Clone)]
+pub struct Ripple {
+    /// The colours it brings.
+    pub theme: Theme,
+    /// Where it started (column, row).
+    pub centre: (u16, u16),
+    started: Instant,
+}
+
+/// Ripples running at once; quick skips past this finish the oldest early.
+const MAX_RIPPLES: usize = 6;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Hit {
@@ -502,7 +523,35 @@ pub struct Channels {
 pub struct App {
     pub cfg: Config,
     pub paths: Paths,
+    /// The colours on screen: the chosen theme, or the cover's.
     pub theme: Theme,
+    /// The theme picked by the user (saved, shown in the menu).
+    pub chosen_theme: Theme,
+    /// Where the colours are headed; the same as `theme` once they're there.
+    pub target_theme: Theme,
+    /// The last loaded cover's colours. Kept until the next cover is ready.
+    cover: Option<Palette>,
+    /// The `art_key` that `cover` came from, also when it failed to load.
+    cover_key: Option<String>,
+    /// A colour change under way: the colours it left from, and when.
+    colour_change: Option<(Theme, Instant)>,
+    /// The last step of a colour change.
+    colour_step: Instant,
+    /// Drift: the colours of the clouds floating over `theme`.
+    pub clouds: Option<Theme>,
+    /// The clouds' colours when the colour change under way started.
+    clouds_from: Option<Theme>,
+    /// How far the clouds have floated (radians).
+    pub cloud_phase: f32,
+    pub cloud_map: crate::ui::CloudMap,
+    /// A see-through picture on screen, which clouds keep away from.
+    pub cloudless: Option<ratatui::layout::Rect>,
+    /// Ripples spreading over `theme`, oldest first.
+    pub ripples: Vec<Ripple>,
+    /// The middle of the album art (or of its box) when last drawn.
+    pub art_centre: (u16, u16),
+    /// The clock of the theme effects, read once per frame.
+    pub effects_time: f64,
     pub keymap: Keymap,
     pub tab: Tab,
     pub show_viz: bool,
@@ -575,6 +624,8 @@ pub struct App {
     picked_media_controls: Option<bool>,
     picked_signin_age: Option<bool>,
     picked_theme_effects: Option<bool>,
+    picked_cover_colors: Option<bool>,
+    picked_cover_change: Option<crate::config::CoverChange>,
     /// The installed yt-dlp and its age in days, when it's old enough to
     /// explain failing songs.
     pub ytdlp_stale: Option<(String, i64)>,
@@ -665,11 +716,27 @@ impl App {
         cfg.crossfade = state.crossfade.unwrap_or(cfg.crossfade);
         cfg.show_signin_age = state.show_signin_age.unwrap_or(cfg.show_signin_age);
         cfg.theme_effects = state.theme_effects.unwrap_or(cfg.theme_effects);
+        cfg.cover_colors = state.cover_colors.unwrap_or(cfg.cover_colors);
+        cfg.cover_change = state.cover_change.unwrap_or(cfg.cover_change);
         let theme_name = state.theme.clone().unwrap_or_else(|| cfg.theme.clone());
         let theme = theme::load_named(&paths.config_dir, &theme_name, cfg.theme_background);
         let volume = state.volume.unwrap_or(cfg.volume).min(100) as f64;
         App {
+            chosen_theme: theme.clone(),
+            target_theme: theme.clone(),
             theme,
+            cover: None,
+            cover_key: None,
+            colour_change: None,
+            colour_step: Instant::now(),
+            clouds: None,
+            clouds_from: None,
+            cloud_phase: 0.0,
+            cloud_map: Default::default(),
+            cloudless: None,
+            ripples: Vec::new(),
+            art_centre: (0, 0),
+            effects_time: 0.0,
             keymap,
             tab: Tab::NowPlaying,
             show_viz: state.show_viz.unwrap_or(true),
@@ -732,6 +799,8 @@ impl App {
             picked_media_controls: state.media_controls,
             picked_signin_age: state.show_signin_age,
             picked_theme_effects: state.theme_effects,
+            picked_cover_colors: state.cover_colors,
+            picked_cover_change: state.cover_change,
             ytdlp_stale: None,
             ytdlp_noticed: state.ytdlp_noticed,
             ytdlp_notice_pending: false,
@@ -799,7 +868,9 @@ impl App {
     pub fn menu_label(&self, item: MenuItem) -> String {
         let on_off = |b: bool| if b { "on" } else { "off" };
         match item {
-            MenuItem::Themes => format!("Theme          ‹ {} ›", self.theme.name),
+            MenuItem::Themes => format!("Theme          ‹ {} ›", self.chosen_theme.name),
+            MenuItem::CoverColours => format!("Cover colours  ‹ {} ›", on_off(self.cfg.cover_colors)),
+            MenuItem::CoverChange => format!("Colour change  ‹ {} ›", self.cfg.cover_change.label()),
             MenuItem::VizMode => format!("Visualizer     ‹ {} ›", self.viz_mode.label()),
             MenuItem::Autoplay => format!("Autoplay       ‹ {} ›", on_off(self.cfg.autoplay)),
             MenuItem::AlbumArt => format!("Album art      ‹ {} ›", on_off(self.cfg.album_art)),
@@ -818,6 +889,8 @@ impl App {
     fn activate_menu(&mut self, item: MenuItem, forward: bool) {
         match item {
             MenuItem::Themes => self.open_themes(),
+            MenuItem::CoverColours => self.toggle_cover_colours(),
+            MenuItem::CoverChange => self.next_cover_change(forward),
             MenuItem::Account => self.open_account_action(),
             MenuItem::Help => self.overlay = Some(Overlay::Help { scroll: 0 }),
             MenuItem::Quit => self.quit = true,
@@ -954,7 +1027,7 @@ impl App {
 
     pub fn save_state(&self) {
         State {
-            theme: Some(self.theme.name.clone()),
+            theme: Some(self.chosen_theme.name.clone()),
             volume: Some(self.sleep_fade.unwrap_or(self.player.volume).round() as u8),
             viz_mode: Some(self.viz_mode),
             show_viz: Some(self.show_viz),
@@ -968,6 +1041,8 @@ impl App {
             crossfade: self.picked_crossfade,
             show_signin_age: self.picked_signin_age,
             theme_effects: self.picked_theme_effects,
+            cover_colors: self.picked_cover_colors,
+            cover_change: self.picked_cover_change,
             ytdlp_noticed: self.ytdlp_noticed.clone(),
         }
         .save(&self.paths.state_file());
@@ -1074,6 +1149,7 @@ impl App {
             self.dirty = true;
         }
         self.show_ytdlp_notice();
+        self.step_colours();
         std::mem::take(&mut self.dirty)
     }
 
@@ -1386,13 +1462,14 @@ impl App {
     /// Fetch album art for the current track (if enabled and not shown yet).
     fn request_art(&mut self) {
         let Some(track) = self.current() else { return };
-        if !self.cfg.album_art || self.picker.is_none() {
+        let shown = self.cfg.album_art && self.picker.is_some();
+        if !shown && !self.cfg.cover_colors {
             return;
         }
         let url = track.art_url();
         if self.art_key.as_deref() != Some(&url) {
             self.art_key = Some(url.clone());
-            self.art_loading = true;
+            self.art_loading = shown;
             if let Some(a) = self.art.as_mut() {
                 a.empty_protocol();
             }
@@ -2387,6 +2464,9 @@ impl App {
         }
         self.art_loading = false;
         self.dirty = true;
+        self.cover = ev.palette;
+        self.cover_key = Some(ev.key);
+        self.change_colours();
         if let (Some(img), Some(picker), Some(art)) = (ev.image, self.picker.as_ref(), self.art.as_mut()) {
             art.replace_protocol(picker.new_resize_protocol(img));
         }
@@ -3148,6 +3228,8 @@ impl App {
                 self.flash(format!("Visualizer: {}", self.viz_mode.label()), false);
             }
             Themes => self.open_themes(),
+            CoverColours => self.toggle_cover_colours(),
+            CoverChange => self.next_cover_change(true),
             Help => self.overlay = Some(Overlay::Help { scroll: 0 }),
             Menu => self.back_or_menu(),
             TabNext | TabPrev => {
@@ -3561,6 +3643,8 @@ impl App {
             self.lyrics_scroll = None;
             self.art_key = None;
             self.art_loading = false;
+            self.cover = None;
+            self.change_colours();
             if let Some(a) = self.art.as_mut() {
                 a.empty_protocol();
             }
@@ -3589,12 +3673,211 @@ impl App {
     fn open_themes(&mut self) {
         let names = theme::list_themes(&self.paths.config_dir);
         let mut state = TableState::default();
-        state.select(Some(names.iter().position(|(n, _)| *n == self.theme.name).unwrap_or(0)));
+        state.select(Some(
+            names
+                .iter()
+                .position(|(n, _)| *n == self.chosen_theme.name)
+                .unwrap_or(0),
+        ));
         self.overlay = Some(Overlay::Themes {
             names,
             state,
-            original: self.theme.clone(),
+            original: self.chosen_theme.clone(),
         });
+        // Previews show the themes as they are.
+        self.show_colours(self.chosen_theme.clone());
+    }
+
+    // ───────────────────────────── cover colours ─────────────────────────────
+
+    fn toggle_cover_colours(&mut self) {
+        self.set_cover_colours(!self.cfg.cover_colors);
+        if self.cfg.cover_colors {
+            if self.cover.is_none() && self.cover_key == self.art_key {
+                // It couldn't be loaded before; try again.
+                self.art_key = None;
+            }
+            self.request_art();
+            if self.cover_key != self.art_key {
+                // Still on its way; what's left is an older song's.
+                self.cover = None;
+            }
+        }
+        self.change_colours();
+        self.flash(
+            if !self.cfg.cover_colors {
+                format!("Cover colours off. Theme: {}", self.chosen_theme.name)
+            } else if self.current().is_none() {
+                "Cover colours on, starting with the next song".into()
+            } else {
+                "Cover colours on".into()
+            },
+            false,
+        );
+    }
+
+    /// Switch between fade, ripple and drift, and show the new one straight away.
+    fn next_cover_change(&mut self, forward: bool) {
+        let was = self.cfg.cover_change;
+        self.cfg.cover_change = if forward { was.next() } else { was.prev() };
+        self.picked_cover_change = Some(self.cfg.cover_change);
+        self.save_state();
+        let label = self.cfg.cover_change.label();
+        if self.cfg.cover_colors {
+            self.flash(format!("Colour change: {label}"), false);
+            if !matches!(self.overlay, Some(Overlay::Themes { .. })) {
+                self.show_colours(self.chosen_theme.clone());
+                self.change_colours();
+            }
+        } else {
+            let key = self.keymap.hint(Action::CoverColours);
+            self.flash(format!("Colour change: {label} (press {key} for cover colours)"), false);
+        }
+    }
+
+    fn set_cover_colours(&mut self, on: bool) {
+        self.cfg.cover_colors = on;
+        self.picked_cover_colors = Some(on);
+        self.save_state();
+    }
+
+    /// The colours pova should have now: the cover's, or the chosen theme
+    /// when that's off or there's no cover.
+    fn wanted_colours(&self) -> Theme {
+        match &self.cover {
+            Some(p) if self.cfg.cover_colors => p.theme(&self.chosen_theme, self.cfg.theme_background),
+            _ => self.chosen_theme.clone(),
+        }
+    }
+
+    /// Start moving to the colours pova should have now, from whatever is on
+    /// screen (also in the middle of another change).
+    fn change_colours(&mut self) {
+        // The theme picker shows its previews; closing it sets the colours.
+        if matches!(self.overlay, Some(Overlay::Themes { .. })) {
+            return;
+        }
+        let target = self.wanted_colours();
+        if target == self.target_theme {
+            return;
+        }
+        self.target_theme = target.clone();
+        let started = Instant::now();
+        match self.cfg.cover_change {
+            CoverChange::Fade | CoverChange::Drift => {
+                if let Some(last) = self.ripples.pop() {
+                    self.ripples.clear();
+                    self.theme = last.theme;
+                }
+                self.clouds_from = self.clouds.clone();
+                self.colour_change = Some((self.theme.clone(), started));
+            }
+            // A ripple still on its way keeps going; this one follows it.
+            CoverChange::Ripple => {
+                self.colour_change = None;
+                self.clouds = None;
+                if self.ripples.len() == MAX_RIPPLES {
+                    self.theme = self.ripples.remove(0).theme;
+                }
+                self.ripples.push(Ripple {
+                    theme: target,
+                    centre: self.art_centre,
+                    started,
+                });
+            }
+        }
+    }
+
+    /// Show these colours right away.
+    fn show_colours(&mut self, theme: Theme) {
+        self.colour_change = None;
+        self.ripples.clear();
+        self.target_theme = theme.clone();
+        self.clouds = self.wanted_clouds().filter(|_| theme == self.wanted_colours());
+        self.theme = theme;
+        self.dirty = true;
+    }
+
+    /// How far a ripple has come, 0 to 1. Moves only with the colour steps, so
+    /// frames drawn in between (the visualizer's) don't repaint its edge.
+    pub fn ripple_progress(&self, r: &Ripple) -> f32 {
+        let gone = self.colour_step.saturating_duration_since(r.started);
+        (gone.as_secs_f32() / cover::RIPPLE.as_secs_f32()).min(1.0)
+    }
+
+    /// Move a colour change along; redraws only when a step is due.
+    fn step_colours(&mut self) {
+        if !self.ripples.is_empty() && self.colour_step.elapsed() >= cover::STEP {
+            self.colour_step = Instant::now();
+            while self.ripples.first().is_some_and(|r| self.ripple_progress(r) >= 1.0) {
+                self.theme = self.ripples.remove(0).theme;
+            }
+            self.dirty = true;
+        }
+        let since = self.colour_step.elapsed();
+        let Some((from, started)) = &self.colour_change else {
+            if self.clouds.is_some() && since >= cover::DRIFT_STEP {
+                self.colour_step = Instant::now();
+                self.move_clouds(since);
+            }
+            return;
+        };
+        let t = started.elapsed().as_secs_f32() / cover::CHANGE.as_secs_f32();
+        if t >= 1.0 {
+            self.show_colours(self.target_theme.clone());
+        } else if self.colour_step.elapsed() >= cover::STEP {
+            self.colour_step = Instant::now();
+            // Clouds form out of the old colours, or dissolve into the new.
+            let to = self.wanted_clouds();
+            self.clouds = (to.is_some() || self.clouds_from.is_some()).then(|| {
+                Theme::blend(
+                    self.clouds_from.as_ref().unwrap_or(from),
+                    to.as_ref().unwrap_or(&self.target_theme),
+                    cover::ease(t),
+                )
+            });
+            self.theme = Theme::blend(from, &self.target_theme, cover::ease(t));
+            self.dirty = true;
+            self.move_clouds(since);
+        }
+    }
+
+    /// The clouds that should drift over the colours now, if any.
+    fn wanted_clouds(&self) -> Option<Theme> {
+        let on = self.cfg.cover_colors && self.cfg.cover_change == CoverChange::Drift;
+        self.cover
+            .as_ref()
+            .filter(|_| on)
+            .map(|p| p.clouds(&self.chosen_theme, self.cfg.theme_background))
+    }
+
+    /// Let the clouds float on for `time`. They stay where they are while the
+    /// music is paused.
+    fn move_clouds(&mut self, time: Duration) {
+        if self.clouds.is_some() && !self.player.paused && !self.player.idle {
+            // Not a big jump after a pause.
+            let time = time.min(cover::DRIFT_STEP * 2).as_secs_f32();
+            self.cloud_phase = (self.cloud_phase + TAU * time / cover::DRIFT_PERIOD) % TAU;
+            self.dirty = true;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn start_ripple(&mut self, theme: Theme) {
+        self.target_theme = theme.clone();
+        self.ripples.push(Ripple {
+            theme,
+            centre: self.art_centre,
+            started: self.colour_step,
+        });
+    }
+
+    /// Put the newest ripple this far along.
+    #[cfg(test)]
+    pub fn set_ripple_progress(&mut self, t: f32) {
+        self.colour_step = Instant::now();
+        let started = self.colour_step - cover::RIPPLE.mul_f32(t);
+        self.ripples.last_mut().expect("a ripple").started = started;
     }
 
     fn preview_theme(&mut self) {
@@ -3602,13 +3885,13 @@ impl App {
             && let Some((name, path)) = state.selected().and_then(|i| names.get(i))
         {
             let bg = self.cfg.theme_background;
-            self.theme = match path {
+            let mut theme = match path {
                 Some(p) => Theme::load(p, bg).unwrap_or_else(|_| Theme::builtin_default(bg)),
                 None => Theme::builtin(name, bg).unwrap_or_else(|| Theme::builtin_default(bg)),
             };
-            if name != &self.theme.name {
-                self.theme.name = name.clone();
-            }
+            theme.name = name.clone();
+            self.chosen_theme = theme.clone();
+            self.show_colours(theme);
         }
     }
 
@@ -3632,12 +3915,20 @@ impl App {
                 match (k.code, action) {
                     (KeyCode::Enter, _) => {
                         self.overlay = None;
-                        self.save_state();
-                        self.flash(format!("Theme: {}", self.theme.name), false);
+                        let name = self.chosen_theme.name.clone();
+                        if self.cfg.cover_colors {
+                            self.set_cover_colours(false);
+                            self.flash(format!("Theme: {name} (cover colours are now off)"), false);
+                        } else {
+                            self.save_state();
+                            self.flash(format!("Theme: {name}"), false);
+                        }
+                        self.show_colours(self.chosen_theme.clone());
                     }
                     (KeyCode::Esc, _) | (_, Some(Action::Themes)) => {
-                        self.theme = original.clone();
+                        self.chosen_theme = original.clone();
                         self.overlay = None;
+                        self.show_colours(self.wanted_colours());
                     }
                     (_, Some(Action::Down)) => {
                         state.select(Some((cur + 1) % len));
@@ -3868,7 +4159,8 @@ impl App {
         }
         if let Some(overlay) = self.overlay.take() {
             if let Overlay::Themes { original, .. } = overlay {
-                self.theme = original;
+                self.chosen_theme = original;
+                self.show_colours(self.wanted_colours());
             }
             return;
         }
@@ -4928,6 +5220,320 @@ mod resolve_tests {
         assert!(drain(&mut h.player).iter().any(|c| matches!(c, PlayerCmd::Stop)));
     }
 
+    fn cover_of(c: [u8; 3]) -> (Option<image::DynamicImage>, Option<Palette>) {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(80, 80, image::Rgb(c)));
+        let palette = Palette::from_image(&img);
+        (Some(img), Some(palette))
+    }
+
+    /// The current song's cover arrives, all of this colour.
+    fn cover_arrives(app: &mut App, c: [u8; 3]) {
+        let (image, palette) = cover_of(c);
+        let key = app.art_key.clone().expect("a cover was asked for");
+        app.on_art(ArtEvent { key, image, palette });
+    }
+
+    /// Skip ahead to the end of a colour change.
+    fn finish_colours(app: &mut App) {
+        if let Some((_, at)) = app.colour_change.as_mut() {
+            *at -= cover::CHANGE;
+        }
+        app.tick();
+        assert!(app.colour_change.is_none());
+    }
+
+    #[test]
+    fn cover_colours_follow_songs_and_never_replace_the_chosen_theme() {
+        // No picker here, so no album art is drawn; the colours still work.
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        assert!(app.art_key.is_none(), "nothing to load while it's off");
+        let chosen = app.theme.clone();
+
+        press(app, KeyCode::Char('T'));
+        assert!(app.cfg.cover_colors);
+        assert!(!app.art_loading, "no spinner for a cover that isn't shown");
+        cover_arrives(app, [220, 20, 30]);
+        assert_eq!(app.theme, chosen, "starts from the old colours");
+        app.colour_change.as_mut().unwrap().1 -= cover::CHANGE / 2;
+        app.colour_step -= cover::STEP;
+        app.tick();
+        assert!(app.theme != chosen && app.theme != app.target_theme, "halfway");
+        finish_colours(app);
+        let red = app.theme.clone();
+        assert_ne!(red.main_bg, chosen.main_bg);
+
+        // Done: nothing keeps redrawing.
+        app.dirty = false;
+        app.colour_step -= cover::STEP;
+        assert!(!app.tick());
+
+        // Next song: the colours stay until its cover is there, and a late
+        // cover from another song is ignored.
+        app.play_index(1);
+        let (image, palette) = cover_of([20, 200, 60]);
+        app.on_art(ArtEvent {
+            key: "an older song".into(),
+            image,
+            palette,
+        });
+        app.tick();
+        assert_eq!(app.theme, red);
+        cover_arrives(app, [20, 40, 230]);
+        finish_colours(app);
+        let blue = app.theme.clone();
+        assert_ne!(blue, red);
+
+        // The chosen theme is what's saved and shown in the menu.
+        app.save_state();
+        let saved = State::load(&app.paths.state_file());
+        assert_eq!(saved.theme.as_deref(), Some("Default"));
+        assert_eq!(saved.cover_colors, Some(true));
+        assert!(app.menu_label(MenuItem::Themes).contains("Default"));
+
+        // A cover that can't be loaded: back to the chosen theme.
+        app.on_art(ArtEvent {
+            key: app.art_key.clone().unwrap(),
+            image: None,
+            palette: None,
+        });
+        finish_colours(app);
+        assert_eq!(app.theme, chosen);
+        cover_arrives(app, [20, 40, 230]);
+        finish_colours(app);
+        press(app, KeyCode::Char('T'));
+        finish_colours(app);
+        assert_eq!(app.theme, chosen, "off again");
+    }
+
+    #[test]
+    fn a_skip_during_a_colour_change_carries_on_from_the_colours_on_screen() {
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        press(app, KeyCode::Char('T'));
+        cover_arrives(app, [220, 20, 30]);
+        app.colour_change.as_mut().unwrap().1 -= cover::CHANGE / 2;
+        app.colour_step -= cover::STEP;
+        app.tick();
+        let shown = app.theme.clone();
+        app.play_index(1);
+        cover_arrives(app, [20, 40, 230]);
+        assert_eq!(app.theme, shown);
+        assert_eq!(app.colour_change.as_ref().unwrap().0, shown);
+    }
+
+    #[test]
+    fn clouds_drift_only_while_playing_and_carry_over_to_the_next_song() {
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        (app.player.idle, app.player.paused) = (false, false);
+        app.cfg.cover_change = CoverChange::Drift;
+        let step = |app: &mut App| {
+            app.dirty = false;
+            app.colour_step -= cover::DRIFT_STEP;
+            app.tick()
+        };
+        press(app, KeyCode::Char('T'));
+        assert!(!step(app) && app.clouds.is_none(), "the chosen theme has none");
+        cover_arrives(app, [220, 20, 30]);
+        finish_colours(app);
+        let red = app.clouds.clone().expect("clouds");
+        assert_ne!(red.main_bg, app.theme.main_bg);
+
+        let at = app.cloud_phase;
+        assert!(step(app));
+        assert!(app.cloud_phase > at);
+        app.dirty = false;
+        assert!(!app.tick(), "no redraw between steps");
+
+        // Paused: they hold their place, and nothing is redrawn.
+        let held = app.cloud_phase;
+        app.player.paused = true;
+        assert!(!step(app));
+        assert_eq!(app.cloud_phase, held);
+        app.player.paused = false;
+        assert!(step(app));
+
+        // The next song's colours fade in under and into the same clouds.
+        app.play_index(1);
+        app.player.idle = false;
+        let held = app.cloud_phase;
+        cover_arrives(app, [20, 40, 230]);
+        assert_eq!(app.clouds.as_ref(), Some(&red));
+        app.colour_change.as_mut().unwrap().1 -= cover::CHANGE / 2;
+        step(app);
+        let halfway = app.clouds.clone().unwrap();
+        assert_ne!(halfway, red);
+        assert!(app.cloud_phase > held && app.cloud_phase < held + 0.2, "no jump");
+        finish_colours(app);
+        let blue = app.clouds.clone();
+        assert!(blue.is_some() && blue != Some(halfway) && blue != Some(red));
+
+        // None over the theme picker's previews; Esc brings them back.
+        press(app, KeyCode::Char('t'));
+        assert!(app.clouds.is_none() && !step(app));
+        press(app, KeyCode::Esc);
+        assert_eq!(app.clouds, blue);
+
+        // Off: they dissolve.
+        press(app, KeyCode::Char('T'));
+        assert!(app.clouds.is_some());
+        finish_colours(app);
+        assert!(app.clouds.is_none());
+    }
+
+    #[test]
+    fn ripples_follow_each_other_and_end_on_the_newest_cover() {
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace((0..8).map(|i| track(&format!("s{i}"))).collect(), 0);
+        app.play_index(0);
+        // The key works before cover colours are on, and is remembered.
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(app.cfg.cover_change, CoverChange::Ripple);
+        assert!(app.ripples.is_empty());
+        let saved = State::load(&app.paths.state_file());
+        assert_eq!(saved.cover_change, Some(CoverChange::Ripple));
+
+        press(app, KeyCode::Char('T'));
+        cover_arrives(app, [220, 20, 30]);
+        let chosen = app.theme.clone();
+        assert_eq!(app.ripples.len(), 1);
+        // Skipping quickly: each cover sends its own, up to a limit.
+        for i in 1..7 {
+            app.play_index(i);
+            cover_arrives(app, [20, 30 * i as u8, 230 - 30 * i as u8]);
+        }
+        assert_eq!(app.ripples.len(), MAX_RIPPLES);
+        assert_ne!(app.theme, chosen);
+        for r in &mut app.ripples {
+            r.started -= cover::RIPPLE;
+        }
+        app.colour_step -= cover::STEP;
+        app.tick();
+        assert!(app.ripples.is_empty());
+        assert_eq!(app.theme, app.target_theme);
+        assert_eq!(app.theme, app.wanted_colours());
+
+        // Done: nothing keeps redrawing.
+        app.dirty = false;
+        app.colour_step -= cover::STEP;
+        assert!(!app.tick());
+
+        // Switching replays the change; the theme picker stops it.
+        press(app, KeyCode::Char('T'));
+        press(app, KeyCode::Char('T'));
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert!(app.ripples.is_empty() && app.colour_change.is_some());
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(app.cfg.cover_change, CoverChange::Fade);
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert!(app.ripples.len() == 1 && app.colour_change.is_none());
+        press(app, KeyCode::Char('t'));
+        assert!(app.ripples.is_empty());
+        assert_eq!(app.theme, app.chosen_theme);
+    }
+
+    #[test]
+    fn turning_cover_colours_on_does_not_show_an_older_songs_cover() {
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        press(app, KeyCode::Char('T'));
+        cover_arrives(app, [220, 20, 30]);
+        press(app, KeyCode::Char('T'));
+        finish_colours(app);
+        app.play_index(1);
+        press(app, KeyCode::Char('T'));
+        assert_eq!(app.target_theme, app.chosen_theme, "waits for this song's cover");
+    }
+
+    #[test]
+    fn turning_cover_colours_on_waits_for_a_loading_cover_and_retries_a_failed_one() {
+        let mut h = harness();
+        let app = &mut h.app;
+        // Album art is shown, so covers load before cover colours are on.
+        app.picker = Some(ratatui_image::picker::Picker::halfblocks());
+        app.cfg.album_art = true;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        cover_arrives(app, [220, 20, 30]);
+        app.play_index(1);
+        press(app, KeyCode::Char('T'));
+        assert_eq!(app.target_theme, app.chosen_theme, "not the last song's colours");
+
+        // This one fails to load: off and on asks for it again.
+        let key = app.art_key.clone().unwrap();
+        app.on_art(ArtEvent {
+            key: key.clone(),
+            image: None,
+            palette: None,
+        });
+        press(app, KeyCode::Char('T'));
+        app.art_loading = false;
+        press(app, KeyCode::Char('T'));
+        assert!(app.art_loading, "asked for again");
+        assert_eq!(app.art_key, Some(key));
+        cover_arrives(app, [20, 40, 230]);
+        assert_ne!(app.target_theme, app.chosen_theme);
+    }
+
+    #[test]
+    fn theme_picker_previews_real_themes_over_cover_colours() {
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        press(app, KeyCode::Char('T'));
+        cover_arrives(app, [220, 20, 30]);
+        finish_colours(app);
+        let red = app.theme.clone();
+        let chosen = app.chosen_theme.clone();
+
+        // Esc, and a click, go back to the cover.
+        for click in [false, true] {
+            press(app, KeyCode::Char('t'));
+            assert_eq!(app.theme, chosen);
+            press(app, KeyCode::Down);
+            assert_ne!(app.theme.name, chosen.name);
+            assert_eq!(app.theme, app.chosen_theme);
+            if click {
+                app.on_terminal(Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: 0,
+                    row: 0,
+                    modifiers: KeyModifiers::NONE,
+                }));
+            } else {
+                press(app, KeyCode::Esc);
+            }
+            assert_eq!((&app.theme, &app.chosen_theme), (&red, &chosen));
+        }
+
+        // A cover arriving meanwhile doesn't disturb the preview.
+        press(app, KeyCode::Char('t'));
+        press(app, KeyCode::Down);
+        let preview = app.theme.clone();
+        cover_arrives(app, [20, 40, 230]);
+        app.tick();
+        assert_eq!(app.theme, preview);
+
+        // Enter picks the theme, so the cover's colours give way.
+        press(app, KeyCode::Enter);
+        assert!(!app.cfg.cover_colors);
+        assert_eq!((&app.theme, &app.chosen_theme), (&preview, &preview));
+        let saved = State::load(&app.paths.state_file());
+        assert_eq!(saved.theme, Some(preview.name));
+        assert_eq!(saved.cover_colors, Some(false));
+    }
+
     #[test]
     fn menu_left_cycles_viz_backwards_and_click_reverts_theme_preview() {
         let mut h = harness();
@@ -4949,6 +5555,7 @@ mod resolve_tests {
             original: h.app.theme.clone(),
         });
         h.app.theme.name = "Other".into();
+        h.app.chosen_theme.name = "Other".into();
         h.app.on_terminal(Event::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: 0,

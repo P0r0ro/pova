@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Cover colours.** pova can take all its colours from the album art of the
+  song that's playing, on a dark background tinted to match. It's off by
+  default: press `T` (or use "Cover colours" in the `esc` menu) to turn it on,
+  and again to go back to your theme.
+- **Three ways for the colours to change**, on `ctrl+t` or "Colour change" in
+  the `esc` menu: `fade` glides from one cover's colours to the next, `ripple`
+  spreads them out from the album art, and `drift` adds soft clouds of the
+  cover's other colours that float over the screen while music plays.
+- **Fixed: the visualizer could stop until you restarted pova**, for example
+  after a song failed to play or a Bluetooth headset switched modes. It could
+  also end up listening to the microphone, which puts Bluetooth headsets in
+  call mode. It now never uses the microphone, and reconnects by itself within
+  a few seconds.
+
 ## 1.5.2 — a heads-up when yt-dlp is out of date
 
 - **pova tells you when yt-dlp is out of date.** YouTube changes often, and an

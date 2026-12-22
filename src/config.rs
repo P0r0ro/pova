@@ -87,6 +87,42 @@ impl Crossfade {
     }
 }
 
+/// How cover colours change from one song to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverChange {
+    /// Everything glides to the new colours together.
+    #[default]
+    Fade,
+    /// The new colours spread out from the album art.
+    Ripple,
+    /// A fade, and clouds of the cover's other colours float over the screen
+    /// while music plays.
+    Drift,
+}
+
+impl CoverChange {
+    pub fn label(self) -> &'static str {
+        match self {
+            CoverChange::Fade => "fade",
+            CoverChange::Ripple => "ripple",
+            CoverChange::Drift => "drift",
+        }
+    }
+
+    pub fn next(self) -> CoverChange {
+        match self {
+            CoverChange::Fade => CoverChange::Ripple,
+            CoverChange::Ripple => CoverChange::Drift,
+            CoverChange::Drift => CoverChange::Fade,
+        }
+    }
+
+    pub fn prev(self) -> CoverChange {
+        self.next().next()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VizMode {
@@ -213,6 +249,10 @@ pub struct Config {
     pub show_signin_age: bool,
     /// Animated touches some themes have (snow, sparks, rain, petals, bubbles).
     pub theme_effects: bool,
+    /// Take all colours from the current song's album art instead of the theme.
+    pub cover_colors: bool,
+    /// How cover colours change between songs: `fade`, `ripple` or `drift`.
+    pub cover_change: CoverChange,
     /// Action name -> key(s), e.g. `next = ["N", "ctrl+right"]`.
     pub keys: HashMap<String, Vec<String>>,
     pub viz: VizConfig,
@@ -237,6 +277,8 @@ impl Default for Config {
             rtl_text: RtlText::Auto,
             show_signin_age: true,
             theme_effects: true,
+            cover_colors: false,
+            cover_change: CoverChange::Fade,
             keys: HashMap::new(),
             viz: VizConfig::default(),
         }
@@ -319,6 +361,8 @@ pub struct State {
     pub crossfade: Option<Crossfade>,
     pub show_signin_age: Option<bool>,
     pub theme_effects: Option<bool>,
+    pub cover_colors: Option<bool>,
+    pub cover_change: Option<CoverChange>,
     /// The stale yt-dlp version pova last warned about, so it says so once.
     pub ytdlp_noticed: Option<String>,
 }

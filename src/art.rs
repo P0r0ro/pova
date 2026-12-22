@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use image::DynamicImage;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::cover::Palette;
+
 #[derive(Debug)]
 pub struct ArtReq {
     pub key: String,
@@ -14,6 +16,8 @@ pub struct ArtReq {
 pub struct ArtEvent {
     pub key: String,
     pub image: Option<DynamicImage>,
+    /// The cover's colours; None when it couldn't be loaded.
+    pub palette: Option<Palette>,
 }
 
 pub(crate) fn cache_name(url: &str) -> String {
@@ -36,14 +40,23 @@ pub async fn run(cache_dir: PathBuf, mut reqs: UnboundedReceiver<ArtReq>, events
         let events = events.clone();
         let path = cache_dir.join(cache_name(&req.url));
         tokio::spawn(async move {
-            let image = match load(&http, &req.url, path).await {
-                Ok(img) => Some(img),
+            let (image, palette) = match load(&http, &req.url, path).await {
+                Ok(img) => tokio::task::spawn_blocking(move || {
+                    let palette = Palette::from_image(&img);
+                    (Some(img), Some(palette))
+                })
+                .await
+                .unwrap_or_default(),
                 Err(e) => {
                     tracing::info!("art {}: {e:#}", req.url);
-                    None
+                    (None, None)
                 }
             };
-            let _ = events.send(ArtEvent { key: req.key, image });
+            let _ = events.send(ArtEvent {
+                key: req.key,
+                image,
+                palette,
+            });
         });
     }
 }
