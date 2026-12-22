@@ -248,6 +248,8 @@ fn main() -> anyhow::Result<()> {
     let mut state = State::load(&paths.state_file());
     if let Some(t) = &cli.theme {
         state.theme = Some(t.clone());
+        // As in the theme picker: asking for a theme shows that theme.
+        state.cover_colors = Some(false);
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;

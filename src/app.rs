@@ -531,6 +531,8 @@ pub struct App {
     pub target_theme: Theme,
     /// The last loaded cover's colours. Kept until the next cover is ready.
     cover: Option<Palette>,
+    /// The `art_key` that `cover` came from, also when it failed to load.
+    cover_key: Option<String>,
     /// A colour change under way: the colours it left from, and when.
     colour_change: Option<(Theme, Instant)>,
     /// The last step of a colour change.
@@ -724,6 +726,7 @@ impl App {
             target_theme: theme.clone(),
             theme,
             cover: None,
+            cover_key: None,
             colour_change: None,
             colour_step: Instant::now(),
             clouds: None,
@@ -2462,6 +2465,7 @@ impl App {
         self.art_loading = false;
         self.dirty = true;
         self.cover = ev.palette;
+        self.cover_key = Some(ev.key);
         self.change_colours();
         if let (Some(img), Some(picker), Some(art)) = (ev.image, self.picker.as_ref(), self.art.as_mut()) {
             art.replace_protocol(picker.new_resize_protocol(img));
@@ -3688,11 +3692,16 @@ impl App {
 
     fn toggle_cover_colours(&mut self) {
         self.set_cover_colours(!self.cfg.cover_colors);
-        let known = self.art_key.clone();
-        self.request_art();
-        if self.art_key != known {
-            // Covers weren't being loaded; what's left is an older song's.
-            self.cover = None;
+        if self.cfg.cover_colors {
+            if self.cover.is_none() && self.cover_key == self.art_key {
+                // It couldn't be loaded before; try again.
+                self.art_key = None;
+            }
+            self.request_art();
+            if self.cover_key != self.art_key {
+                // Still on its way; what's left is an older song's.
+                self.cover = None;
+            }
         }
         self.change_colours();
         self.flash(
@@ -5444,6 +5453,36 @@ mod resolve_tests {
         app.play_index(1);
         press(app, KeyCode::Char('T'));
         assert_eq!(app.target_theme, app.chosen_theme, "waits for this song's cover");
+    }
+
+    #[test]
+    fn turning_cover_colours_on_waits_for_a_loading_cover_and_retries_a_failed_one() {
+        let mut h = harness();
+        let app = &mut h.app;
+        // Album art is shown, so covers load before cover colours are on.
+        app.picker = Some(ratatui_image::picker::Picker::halfblocks());
+        app.cfg.album_art = true;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        cover_arrives(app, [220, 20, 30]);
+        app.play_index(1);
+        press(app, KeyCode::Char('T'));
+        assert_eq!(app.target_theme, app.chosen_theme, "not the last song's colours");
+
+        // This one fails to load: off and on asks for it again.
+        let key = app.art_key.clone().unwrap();
+        app.on_art(ArtEvent {
+            key: key.clone(),
+            image: None,
+            palette: None,
+        });
+        press(app, KeyCode::Char('T'));
+        app.art_loading = false;
+        press(app, KeyCode::Char('T'));
+        assert!(app.art_loading, "asked for again");
+        assert_eq!(app.art_key, Some(key));
+        cover_arrives(app, [20, 40, 230]);
+        assert_ne!(app.target_theme, app.chosen_theme);
     }
 
     #[test]
