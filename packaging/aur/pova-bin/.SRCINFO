@@ -20,7 +20,7 @@ pkgbase = pova-bin
 	source = pova-v1.6.0-x86_64-linux.tar.gz::https://github.com/P0r0ro/pova/releases/download/v1.6.0/pova-v1.6.0-x86_64-linux.tar.gz
 	source = pova-1.6.0.desktop::https://raw.githubusercontent.com/P0r0ro/pova/v1.6.0/packaging/appimage/pova.desktop
 	source = pova-1.6.0.png::https://raw.githubusercontent.com/P0r0ro/pova/v1.6.0/packaging/appimage/pova.png
-	sha256sums = 49a147ac60eebb36bda25d40075d26cb434887d301bb38f6265b47b7ad268213
+	sha256sums = e797e30f40340f8405e4ae541c4130b5417d29ac8c078cc22838cbd03d911d47
 	sha256sums = 77e8a633ec7a257a0431f1ff2b9f649871616ba0b2cf336fafa8a340bbb569de
 	sha256sums = 4ce91bc0440e985c495f5c6bd57202cb0070ac2563d6ec84b7bf6aea89234d14
 
