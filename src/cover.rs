@@ -17,6 +17,8 @@ type Srgb = (u8, u8, u8);
 
 /// How long the colours take to change to the next cover's.
 pub const CHANGE: Duration = Duration::from_millis(1200);
+/// How long a ripple takes to cross the screen.
+pub const RIPPLE: Duration = Duration::from_millis(2000);
 /// Time between colour steps of a change (about 30 a second).
 pub const STEP: Duration = Duration::from_millis(33);
 /// Time between steps of the slow drift.

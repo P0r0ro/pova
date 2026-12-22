@@ -133,7 +133,13 @@ pub fn draw(f: &mut Frame, app: &mut App) -> usize {
         app.theme = r.theme.clone();
         want_bars = draw_screen(f, app);
         let above = std::mem::replace(f.buffer_mut(), below);
-        ripple::spread(f.buffer_mut(), &above, r.centre, app.ripple_progress(&r));
+        ripple::spread(
+            f.buffer_mut(),
+            &above,
+            r.centre,
+            app.ripple_progress(&r),
+            r.theme.accent,
+        );
     }
     app.theme = theme;
     want_bars
@@ -1043,6 +1049,38 @@ mod tests {
                 "{protocol:?}: art would be sent again"
             );
         }
+    }
+
+    #[test]
+    fn a_bright_ring_leads_the_ripple() {
+        let old = Color::Rgb(10, 10, 10);
+        let new = Color::Rgb(30, 10, 10);
+        let filled = |bg| {
+            let mut b = Buffer::empty(Rect::new(0, 0, 200, 50));
+            b.set_style(b.area, Style::new().bg(bg).fg(Color::Rgb(200, 200, 200)));
+            b
+        };
+        let row = |t: f32| -> Vec<u8> {
+            let mut below = filled(old);
+            ripple::spread(&mut below, &filled(new), (0, 25), t, Color::Rgb(250, 120, 60));
+            (0..200)
+                .map(|x| match below[(x, 25)].bg {
+                    Color::Rgb(r, ..) => r,
+                    c => panic!("{c:?}"),
+                })
+                .collect()
+        };
+        assert!(row(0.0).iter().all(|&r| r == 10), "no ring before it starts");
+        let mut last = 0;
+        for t in [0.2, 0.35, 0.5] {
+            let row = row(t);
+            let (at, peak) = row.iter().enumerate().max_by_key(|(_, r)| **r).unwrap();
+            assert!(*peak > 50, "{t}: the ring stands out ({peak})");
+            assert!(at > last, "{t}: the ring moves outwards");
+            assert!(row.iter().filter(|r| **r > 30).count() < 12, "{t}: and is thin");
+            last = at;
+        }
+        assert!(row(1.0).iter().all(|&r| r == 30), "and is gone at the end");
     }
 
     #[test]

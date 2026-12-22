@@ -368,7 +368,7 @@ pub struct Ripple {
 }
 
 /// Ripples running at once; quick skips past this finish the oldest early.
-const MAX_RIPPLES: usize = 4;
+const MAX_RIPPLES: usize = 6;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Hit {
@@ -3775,7 +3775,7 @@ impl App {
     /// frames drawn in between (the visualizer's) don't repaint its edge.
     pub fn ripple_progress(&self, r: &Ripple) -> f32 {
         let gone = self.colour_step.saturating_duration_since(r.started);
-        (gone.as_secs_f32() / cover::CHANGE.as_secs_f32()).min(1.0)
+        (gone.as_secs_f32() / cover::RIPPLE.as_secs_f32()).min(1.0)
     }
 
     /// Move a colour change along; redraws only when a step is due.
@@ -3814,7 +3814,7 @@ impl App {
     #[cfg(test)]
     pub fn set_ripple_progress(&mut self, t: f32) {
         self.colour_step = Instant::now();
-        let started = self.colour_step - cover::CHANGE.mul_f32(t);
+        let started = self.colour_step - cover::RIPPLE.mul_f32(t);
         self.ripples.last_mut().expect("a ripple").started = started;
     }
 
@@ -5289,7 +5289,7 @@ mod resolve_tests {
         assert_eq!(app.ripples.len(), MAX_RIPPLES);
         assert_ne!(app.theme, chosen);
         for r in &mut app.ripples {
-            r.started -= cover::CHANGE;
+            r.started -= cover::RIPPLE;
         }
         app.colour_step -= cover::STEP;
         app.tick();
