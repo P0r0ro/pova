@@ -96,7 +96,8 @@ pub enum CoverChange {
     Fade,
     /// The new colours spread out from the album art.
     Ripple,
-    /// A fade, then the gradients sway slowly while music plays.
+    /// A fade, and clouds of the cover's other colours float over the screen
+    /// while music plays.
     Drift,
 }
 

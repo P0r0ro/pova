@@ -1252,6 +1252,7 @@ fn no_lyrics(f: &mut Frame, app: &mut App, body: Rect) {
             let x0 = body.x + body.width.saturating_sub(size.width) / 2;
             let r = Rect::new(x0, y0, size.width.min(body.width), size.height.min(img_h));
             image_background(f, r, &behind);
+            app.cloudless = Some(r);
             f.render_stateful_widget(StatefulImage::new().resize(Resize::Scale(None)), r, cat);
             f.render_widget(
                 Paragraph::new(msg)

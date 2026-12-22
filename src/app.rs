@@ -535,8 +535,14 @@ pub struct App {
     colour_change: Option<(Theme, Instant)>,
     /// The last step of a colour change.
     colour_step: Instant,
-    /// Where the slow drift is in its sway (radians).
-    drift_phase: f32,
+    /// Drift: the colours of the clouds floating over `theme`.
+    pub clouds: Option<Theme>,
+    /// The clouds' colours when the colour change under way started.
+    clouds_from: Option<Theme>,
+    /// How far the clouds have floated (radians).
+    pub cloud_phase: f32,
+    /// A see-through picture on screen, which clouds keep away from.
+    pub cloudless: Option<ratatui::layout::Rect>,
     /// Ripples spreading over `theme`, oldest first.
     pub ripples: Vec<Ripple>,
     /// The middle of the album art (or of its box) when last drawn.
@@ -719,7 +725,10 @@ impl App {
             cover: None,
             colour_change: None,
             colour_step: Instant::now(),
-            drift_phase: 0.0,
+            clouds: None,
+            clouds_from: None,
+            cloud_phase: 0.0,
+            cloudless: None,
             ripples: Vec::new(),
             art_centre: (0, 0),
             effects_time: 0.0,
@@ -3749,11 +3758,13 @@ impl App {
                     self.ripples.clear();
                     self.theme = last.theme;
                 }
+                self.clouds_from = self.clouds.clone();
                 self.colour_change = Some((self.theme.clone(), started));
             }
             // A ripple still on its way keeps going; this one follows it.
             CoverChange::Ripple => {
                 self.colour_change = None;
+                self.clouds = None;
                 if self.ripples.len() == MAX_RIPPLES {
                     self.theme = self.ripples.remove(0).theme;
                 }
@@ -3770,8 +3781,8 @@ impl App {
     fn show_colours(&mut self, theme: Theme) {
         self.colour_change = None;
         self.ripples.clear();
-        self.drift_phase = 0.0;
         self.target_theme = theme.clone();
+        self.clouds = self.wanted_clouds().filter(|_| theme == self.wanted_colours());
         self.theme = theme;
         self.dirty = true;
     }
@@ -3792,8 +3803,12 @@ impl App {
             }
             self.dirty = true;
         }
+        let since = self.colour_step.elapsed();
         let Some((from, started)) = &self.colour_change else {
-            self.step_drift();
+            if self.clouds.is_some() && since >= cover::DRIFT_STEP {
+                self.colour_step = Instant::now();
+                self.move_clouds(since);
+            }
             return;
         };
         let t = started.elapsed().as_secs_f32() / cover::CHANGE.as_secs_f32();
@@ -3801,30 +3816,39 @@ impl App {
             self.show_colours(self.target_theme.clone());
         } else if self.colour_step.elapsed() >= cover::STEP {
             self.colour_step = Instant::now();
+            // Clouds form out of the old colours, or dissolve into the new.
+            let to = self.wanted_clouds();
+            self.clouds = (to.is_some() || self.clouds_from.is_some()).then(|| {
+                Theme::blend(
+                    self.clouds_from.as_ref().unwrap_or(from),
+                    to.as_ref().unwrap_or(&self.target_theme),
+                    cover::ease(t),
+                )
+            });
             self.theme = Theme::blend(from, &self.target_theme, cover::ease(t));
             self.dirty = true;
+            self.move_clouds(since);
         }
     }
 
-    /// Sway the gradients of the cover's colours a little further. They stay
-    /// where they are while the music is paused.
-    fn step_drift(&mut self) {
-        if self.cfg.cover_change != CoverChange::Drift
-            || !self.cfg.cover_colors
-            || self.cover.is_none()
-            || !self.ripples.is_empty()
-            || self.player.paused
-            || self.player.idle
-            || matches!(self.overlay, Some(Overlay::Themes { .. }))
-            || self.colour_step.elapsed() < cover::DRIFT_STEP
-        {
-            return;
+    /// The clouds that should drift over the colours now, if any.
+    fn wanted_clouds(&self) -> Option<Theme> {
+        let on = self.cfg.cover_colors && self.cfg.cover_change == CoverChange::Drift;
+        self.cover
+            .as_ref()
+            .filter(|_| on)
+            .map(|p| p.clouds(&self.chosen_theme, self.cfg.theme_background))
+    }
+
+    /// Let the clouds float on for `time`. They stay where they are while the
+    /// music is paused.
+    fn move_clouds(&mut self, time: Duration) {
+        if self.clouds.is_some() && !self.player.paused && !self.player.idle {
+            // Not a big jump after a pause.
+            let time = time.min(cover::DRIFT_STEP * 2).as_secs_f32();
+            self.cloud_phase = (self.cloud_phase + TAU * time / cover::DRIFT_PERIOD) % TAU;
+            self.dirty = true;
         }
-        self.colour_step = Instant::now();
-        let step = TAU * cover::DRIFT_STEP.as_secs_f32() / cover::DRIFT_PERIOD;
-        self.drift_phase = (self.drift_phase + step) % TAU;
-        self.theme = self.target_theme.drifted(self.drift_phase);
-        self.dirty = true;
     }
 
     #[cfg(test)]
@@ -5292,7 +5316,7 @@ mod resolve_tests {
     }
 
     #[test]
-    fn drift_sways_only_while_playing_and_leaves_smoothly() {
+    fn clouds_drift_only_while_playing_and_carry_over_to_the_next_song() {
         let mut h = harness();
         let app = &mut h.app;
         app.queue.replace(vec![track("a"), track("b")], 0);
@@ -5304,44 +5328,53 @@ mod resolve_tests {
             app.colour_step -= cover::DRIFT_STEP;
             app.tick()
         };
-        assert!(!step(app), "cover colours are off");
         press(app, KeyCode::Char('T'));
-        assert!(!step(app), "the chosen theme never drifts");
+        assert!(!step(app) && app.clouds.is_none(), "the chosen theme has none");
         cover_arrives(app, [220, 20, 30]);
         finish_colours(app);
-        let still = app.theme.clone();
+        let red = app.clouds.clone().expect("clouds");
+        assert_ne!(red.main_bg, app.theme.main_bg);
 
+        let at = app.cloud_phase;
         assert!(step(app));
-        for _ in 0..40 {
-            step(app);
-        }
-        assert_ne!(app.theme, still);
-        assert_ne!(app.theme.viz_color(0.5), still.viz_color(0.5));
-        assert_eq!(app.theme.main_bg, still.main_bg, "only the gradients move");
+        assert!(app.cloud_phase > at);
         app.dirty = false;
         assert!(!app.tick(), "no redraw between steps");
 
-        // Paused: holds its place, and carries on from there.
-        let held = app.theme.clone();
+        // Paused: they hold their place, and nothing is redrawn.
+        let held = app.cloud_phase;
         app.player.paused = true;
         assert!(!step(app));
-        assert_eq!(app.theme, held);
+        assert_eq!(app.cloud_phase, held);
         app.player.paused = false;
         assert!(step(app));
 
-        // The next cover starts from the colours on screen, then from rest.
-        let shown = app.theme.clone();
+        // The next song's colours fade in under and into the same clouds.
         app.play_index(1);
         app.player.idle = false;
+        let held = app.cloud_phase;
         cover_arrives(app, [20, 40, 230]);
-        assert_eq!(app.colour_change.as_ref().unwrap().0, shown);
+        assert_eq!(app.clouds.as_ref(), Some(&red));
+        app.colour_change.as_mut().unwrap().1 -= cover::CHANGE / 2;
+        step(app);
+        let halfway = app.clouds.clone().unwrap();
+        assert_ne!(halfway, red);
+        assert!(app.cloud_phase > held && app.cloud_phase < held + 0.2, "no jump");
         finish_colours(app);
-        assert_eq!(app.theme, app.target_theme);
+        let blue = app.clouds.clone();
+        assert!(blue.is_some() && blue != Some(halfway) && blue != Some(red));
 
-        // Not under the theme picker's previews.
+        // None over the theme picker's previews; Esc brings them back.
         press(app, KeyCode::Char('t'));
-        assert!(!step(app));
-        assert_eq!(app.theme, app.chosen_theme);
+        assert!(app.clouds.is_none() && !step(app));
+        press(app, KeyCode::Esc);
+        assert_eq!(app.clouds, blue);
+
+        // Off: they dissolve.
+        press(app, KeyCode::Char('T'));
+        assert!(app.clouds.is_some());
+        finish_colours(app);
+        assert!(app.clouds.is_none());
     }
 
     #[test]

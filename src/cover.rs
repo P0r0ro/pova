@@ -23,7 +23,7 @@ pub const RIPPLE: Duration = Duration::from_millis(2000);
 pub const STEP: Duration = Duration::from_millis(33);
 /// Time between steps of the slow drift.
 pub const DRIFT_STEP: Duration = Duration::from_millis(100);
-/// One full sway of the drift, in seconds.
+/// Seconds for the drifting clouds to move on by one.
 pub const DRIFT_PERIOD: f32 = 16.0;
 
 // ───────────────────────────── OKLab ─────────────────────────────
@@ -244,8 +244,33 @@ impl Palette {
     /// A full theme in these colours. The name and the effects (snow, rain)
     /// stay those of the theme the user picked.
     pub fn theme(&self, chosen: &Theme, use_background: bool) -> Theme {
+        self.theme_on(chosen, use_background, 0.0)
+    }
+
+    /// The colours of the clouds that drift over [`theme`](Self::theme): the
+    /// cover's other hues on a lighter background.
+    pub fn clouds(&self, chosen: &Theme, use_background: bool) -> Theme {
+        let [a, b, c] = self.accents;
+        let accents = if a == b {
+            // One hue only: use its neighbours on the colour wheel.
+            let turned = |by: f32| Tint {
+                hue: a.hue + by.to_radians(),
+                ..a
+            };
+            [turned(50.0), turned(75.0), turned(25.0)]
+        } else {
+            [b, if c == a { b } else { c }, a]
+        };
+        // The hue farthest from the background's, so the two tell apart.
+        let far = |t: &&Tint| hue_distance(t.hue, self.base.hue);
+        let base = accents.iter().max_by(|x, y| far(x).total_cmp(&far(y))).unwrap();
+        Palette { base: *base, accents }.theme_on(chosen, use_background, 0.11)
+    }
+
+    /// `lift`: how much lighter than usual the backgrounds are.
+    fn theme_on(&self, chosen: &Theme, use_background: bool, lift: f32) -> Theme {
         let base = self.base;
-        let tinted = |l: f32, max: f32| oklch(l, (base.chroma * 0.6).min(max), base.hue);
+        let tinted = |l: f32, max: f32| oklch(l + lift, (base.chroma * 0.6).min(max + lift * 0.4), base.hue);
         let bg = tinted(0.19, 0.04);
         let selected_bg = tinted(0.36, 0.08);
         let text = |l: f32, max: f32, on: Srgb| readable(l, (base.chroma * 0.4).min(max), base.hue, on, 4.5);
@@ -330,10 +355,17 @@ mod tests {
     #[test]
     fn every_cover_gives_a_dark_readable_theme() {
         let chosen = Theme::builtin_default(true);
-        for (i, img) in covers().iter().enumerate() {
-            let t = Palette::from_image(img).theme(&chosen, true);
+        // On their own, under the drifting clouds, and at the clouds' edges.
+        let each = covers().into_iter().enumerate().flat_map(|(i, img)| {
+            let p = Palette::from_image(&img);
+            let (t, clouds) = (p.theme(&chosen, true), p.clouds(&chosen, true));
+            let gap = oklab(rgb(clouds.main_bg))[0] - oklab(rgb(t.main_bg))[0];
+            assert!(gap > 0.08, "cover {i}: the clouds don't show");
+            [0.0, 0.25, 0.5, 0.75, 1.0].map(|at| (format!("{i} at {at}"), Theme::blend(&t, &clouds, at)))
+        });
+        for (i, t) in each {
             let bg = rgb(t.main_bg);
-            assert!(oklab(bg)[0] < 0.25, "cover {i}: background isn't dark");
+            assert!(oklab(bg)[0] < 0.33, "cover {i}: background isn't dark");
             for (what, c, on, min) in [
                 ("text", t.main_fg, bg, 4.5),
                 ("title", t.title, bg, 4.5),

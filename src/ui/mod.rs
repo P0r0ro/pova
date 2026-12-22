@@ -122,10 +122,10 @@ fn spans_width(spans: &[Span]) -> u16 {
 pub fn draw(f: &mut Frame, app: &mut App) -> usize {
     app.effects_time = effects::now();
     let mut want_bars = draw_screen(f, app);
-    if app.ripples.is_empty() {
+    if app.ripples.is_empty() && app.clouds.is_none() {
         return want_bars;
     }
-    // Draw it again in each ripple's colours and lay those over it.
+    // Draw it again in the clouds' or each ripple's colours and lay those over it.
     let theme = app.theme.clone();
     for r in app.ripples.clone() {
         let blank = Buffer::empty(f.area());
@@ -134,6 +134,14 @@ pub fn draw(f: &mut Frame, app: &mut App) -> usize {
         want_bars = draw_screen(f, app);
         let above = std::mem::replace(f.buffer_mut(), below);
         ripple::spread(f.buffer_mut(), &above, r.centre, app.ripple_progress(&r));
+    }
+    if let Some(clouds) = app.clouds.clone() {
+        let blank = Buffer::empty(f.area());
+        let below = std::mem::replace(f.buffer_mut(), blank);
+        app.theme = clouds;
+        want_bars = draw_screen(f, app);
+        let above = std::mem::replace(f.buffer_mut(), below);
+        ripple::clouds(f.buffer_mut(), &above, app.cloud_phase, app.cloudless);
     }
     app.theme = theme;
     want_bars
@@ -148,6 +156,7 @@ fn draw_screen(f: &mut Frame, app: &mut App) -> usize {
     );
 
     let areas = layout(area, app.show_viz, app.show_player, app.show_controls);
+    app.cloudless = None;
     // Now Playing sets it to the cover itself.
     let middle = areas.player.unwrap_or(area);
     app.art_centre = (middle.x + middle.width / 2, middle.y + middle.height / 2);
@@ -1041,6 +1050,43 @@ mod tests {
             assert!(
                 images.windows(2).all(|w| w[0] == w[1]),
                 "{protocol:?}: art would be sent again"
+            );
+        }
+    }
+
+    #[test]
+    fn clouds_move_and_never_touch_the_album_art() {
+        use ratatui_image::picker::ProtocolType;
+        for protocol in [ProtocolType::Kitty, ProtocolType::Sixel, ProtocolType::Iterm2] {
+            let (mut app, mut term) = app_with_art(protocol);
+            app.clouds = Some(Theme::builtin("synthwave", true).unwrap());
+            let mut shots = Vec::new();
+            for phase in [0.0, 1.5, 3.0] {
+                app.cloud_phase = phase;
+                term.draw(|f| {
+                    draw(f, &mut app);
+                    shots.push(f.buffer_mut().clone());
+                })
+                .unwrap();
+            }
+            assert!(image_cells(&shots[0]).len() > 50, "{protocol:?}: art not drawn");
+            for w in shots.windows(2) {
+                assert!(
+                    image_cells(&w[0]) == image_cells(&w[1]),
+                    "{protocol:?}: art would be sent again"
+                );
+                let moved = w[0].content().iter().zip(w[1].content()).filter(|(a, b)| a.bg != b.bg);
+                assert!(moved.count() > 1000, "{protocol:?}: the clouds stand still");
+            }
+            let backgrounds = |b: &Buffer| {
+                b.content()
+                    .iter()
+                    .map(|c| c.bg)
+                    .collect::<std::collections::HashSet<_>>()
+            };
+            assert!(
+                backgrounds(&shots[0]).contains(&app.theme.main_bg),
+                "gaps between the clouds"
             );
         }
     }

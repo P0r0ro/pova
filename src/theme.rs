@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use ratatui::style::Color;
 
-use crate::cover::{mix, mix_rgb};
+use crate::cover::mix;
 
 /// A colour that may be "unset" (use the terminal default).
 pub type Rgb = Option<(u8, u8, u8)>;
@@ -388,26 +388,6 @@ impl Theme {
         }
     }
 
-    /// The theme with its gradients swayed towards their neighbouring colours,
-    /// `phase` radians into the drift. Unchanged at 0 and every full turn.
-    pub fn drifted(&self, phase: f32) -> Theme {
-        let amount = 0.55 * (0.5 - 0.5 * phase.cos());
-        let sway = |s: [Rgb; 3]| match s {
-            [Some(a), Some(b), Some(c)] => [
-                Some(mix_rgb(a, b, amount)),
-                Some(mix_rgb(b, c, amount)),
-                Some(mix_rgb(c, a, amount)),
-            ],
-            other => other,
-        };
-        Theme {
-            viz: sway(self.viz),
-            progress: sway(self.progress),
-            logo: sway(self.logo),
-            ..self.clone()
-        }
-    }
-
     /// Logo / Esc menu gradient colour at `t` (0 = start, 1 = end).
     pub fn logo_color(&self, t: f32) -> Color {
         gradient(&self.logo, self.hi_fg, t)
@@ -570,8 +550,6 @@ mod tests {
                     assert_eq!(got.progress_color(at), want.progress_color(at));
                 }
             }
-            assert_eq!(b.drifted(0.0).viz_color(0.5), b.viz_color(0.5));
-            assert_ne!(b.drifted(std::f32::consts::PI).viz_color(0.5), b.viz_color(0.5));
         }
     }
 
