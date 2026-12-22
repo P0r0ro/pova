@@ -96,6 +96,8 @@ pub enum CoverChange {
     Fade,
     /// The new colours spread out from the album art.
     Ripple,
+    /// A fade, then the gradients sway slowly while music plays.
+    Drift,
 }
 
 impl CoverChange {
@@ -103,18 +105,20 @@ impl CoverChange {
         match self {
             CoverChange::Fade => "fade",
             CoverChange::Ripple => "ripple",
+            CoverChange::Drift => "drift",
         }
     }
 
     pub fn next(self) -> CoverChange {
         match self {
             CoverChange::Fade => CoverChange::Ripple,
-            CoverChange::Ripple => CoverChange::Fade,
+            CoverChange::Ripple => CoverChange::Drift,
+            CoverChange::Drift => CoverChange::Fade,
         }
     }
 
     pub fn prev(self) -> CoverChange {
-        self.next()
+        self.next().next()
     }
 }
 
@@ -246,7 +250,7 @@ pub struct Config {
     pub theme_effects: bool,
     /// Take all colours from the current song's album art instead of the theme.
     pub cover_colors: bool,
-    /// How cover colours change between songs: `fade` or `ripple`.
+    /// How cover colours change between songs: `fade`, `ripple` or `drift`.
     pub cover_change: CoverChange,
     /// Action name -> key(s), e.g. `next = ["N", "ctrl+right"]`.
     pub keys: HashMap<String, Vec<String>>,

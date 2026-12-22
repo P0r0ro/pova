@@ -40,7 +40,7 @@ actions! {
     VizMode => "viz_mode", "Cycle visualizer mode";
     Themes => "themes", "Theme picker";
     CoverColours => "cover_colors", "Colours from the album art on / off";
-    CoverChange => "cover_change", "How those colours change: fade / ripple";
+    CoverChange => "cover_change", "How those colours change: fade / ripple / drift";
     Help => "help", "Show this help";
     Menu => "menu", "Back / close / main menu";
     TabNext => "tab_next", "Next tab";

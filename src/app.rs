@@ -1,6 +1,7 @@
 //! Application state and the reducer that reacts to input and actor events.
 
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -534,6 +535,8 @@ pub struct App {
     colour_change: Option<(Theme, Instant)>,
     /// The last step of a colour change.
     colour_step: Instant,
+    /// Where the slow drift is in its sway (radians).
+    drift_phase: f32,
     /// Ripples spreading over `theme`, oldest first.
     pub ripples: Vec<Ripple>,
     /// The middle of the album art (or of its box) when last drawn.
@@ -716,6 +719,7 @@ impl App {
             cover: None,
             colour_change: None,
             colour_step: Instant::now(),
+            drift_phase: 0.0,
             ripples: Vec::new(),
             art_centre: (0, 0),
             effects_time: 0.0,
@@ -3692,7 +3696,7 @@ impl App {
         );
     }
 
-    /// Switch between fade and ripple, and show the new one straight away.
+    /// Switch between fade, ripple and drift, and show the new one straight away.
     fn next_cover_change(&mut self, forward: bool) {
         let was = self.cfg.cover_change;
         self.cfg.cover_change = if forward { was.next() } else { was.prev() };
@@ -3740,7 +3744,7 @@ impl App {
         self.target_theme = target.clone();
         let started = Instant::now();
         match self.cfg.cover_change {
-            CoverChange::Fade => {
+            CoverChange::Fade | CoverChange::Drift => {
                 if let Some(last) = self.ripples.pop() {
                     self.ripples.clear();
                     self.theme = last.theme;
@@ -3766,6 +3770,7 @@ impl App {
     fn show_colours(&mut self, theme: Theme) {
         self.colour_change = None;
         self.ripples.clear();
+        self.drift_phase = 0.0;
         self.target_theme = theme.clone();
         self.theme = theme;
         self.dirty = true;
@@ -3788,6 +3793,7 @@ impl App {
             self.dirty = true;
         }
         let Some((from, started)) = &self.colour_change else {
+            self.step_drift();
             return;
         };
         let t = started.elapsed().as_secs_f32() / cover::CHANGE.as_secs_f32();
@@ -3798,6 +3804,27 @@ impl App {
             self.theme = Theme::blend(from, &self.target_theme, cover::ease(t));
             self.dirty = true;
         }
+    }
+
+    /// Sway the gradients of the cover's colours a little further. They stay
+    /// where they are while the music is paused.
+    fn step_drift(&mut self) {
+        if self.cfg.cover_change != CoverChange::Drift
+            || !self.cfg.cover_colors
+            || self.cover.is_none()
+            || !self.ripples.is_empty()
+            || self.player.paused
+            || self.player.idle
+            || matches!(self.overlay, Some(Overlay::Themes { .. }))
+            || self.colour_step.elapsed() < cover::DRIFT_STEP
+        {
+            return;
+        }
+        self.colour_step = Instant::now();
+        let step = TAU * cover::DRIFT_STEP.as_secs_f32() / cover::DRIFT_PERIOD;
+        self.drift_phase = (self.drift_phase + step) % TAU;
+        self.theme = self.target_theme.drifted(self.drift_phase);
+        self.dirty = true;
     }
 
     #[cfg(test)]
@@ -5265,6 +5292,59 @@ mod resolve_tests {
     }
 
     #[test]
+    fn drift_sways_only_while_playing_and_leaves_smoothly() {
+        let mut h = harness();
+        let app = &mut h.app;
+        app.queue.replace(vec![track("a"), track("b")], 0);
+        app.play_index(0);
+        (app.player.idle, app.player.paused) = (false, false);
+        app.cfg.cover_change = CoverChange::Drift;
+        let step = |app: &mut App| {
+            app.dirty = false;
+            app.colour_step -= cover::DRIFT_STEP;
+            app.tick()
+        };
+        assert!(!step(app), "cover colours are off");
+        press(app, KeyCode::Char('T'));
+        assert!(!step(app), "the chosen theme never drifts");
+        cover_arrives(app, [220, 20, 30]);
+        finish_colours(app);
+        let still = app.theme.clone();
+
+        assert!(step(app));
+        for _ in 0..40 {
+            step(app);
+        }
+        assert_ne!(app.theme, still);
+        assert_ne!(app.theme.viz_color(0.5), still.viz_color(0.5));
+        assert_eq!(app.theme.main_bg, still.main_bg, "only the gradients move");
+        app.dirty = false;
+        assert!(!app.tick(), "no redraw between steps");
+
+        // Paused: holds its place, and carries on from there.
+        let held = app.theme.clone();
+        app.player.paused = true;
+        assert!(!step(app));
+        assert_eq!(app.theme, held);
+        app.player.paused = false;
+        assert!(step(app));
+
+        // The next cover starts from the colours on screen, then from rest.
+        let shown = app.theme.clone();
+        app.play_index(1);
+        app.player.idle = false;
+        cover_arrives(app, [20, 40, 230]);
+        assert_eq!(app.colour_change.as_ref().unwrap().0, shown);
+        finish_colours(app);
+        assert_eq!(app.theme, app.target_theme);
+
+        // Not under the theme picker's previews.
+        press(app, KeyCode::Char('t'));
+        assert!(!step(app));
+        assert_eq!(app.theme, app.chosen_theme);
+    }
+
+    #[test]
     fn ripples_follow_each_other_and_end_on_the_newest_cover() {
         let mut h = harness();
         let app = &mut h.app;
@@ -5307,6 +5387,8 @@ mod resolve_tests {
         press(app, KeyCode::Char('T'));
         app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
         assert!(app.ripples.is_empty() && app.colour_change.is_some());
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(app.cfg.cover_change, CoverChange::Fade);
         app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
         assert!(app.ripples.len() == 1 && app.colour_change.is_none());
         press(app, KeyCode::Char('t'));
