@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — colours from the album art
 
 - **Cover colours.** pova can take all its colours from the album art of the
   song that's playing, on a dark background tinted to match. It's off by
