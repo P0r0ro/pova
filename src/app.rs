@@ -541,6 +541,7 @@ pub struct App {
     clouds_from: Option<Theme>,
     /// How far the clouds have floated (radians).
     pub cloud_phase: f32,
+    pub cloud_map: crate::ui::CloudMap,
     /// A see-through picture on screen, which clouds keep away from.
     pub cloudless: Option<ratatui::layout::Rect>,
     /// Ripples spreading over `theme`, oldest first.
@@ -728,6 +729,7 @@ impl App {
             clouds: None,
             clouds_from: None,
             cloud_phase: 0.0,
+            cloud_map: Default::default(),
             cloudless: None,
             ripples: Vec::new(),
             art_centre: (0, 0),

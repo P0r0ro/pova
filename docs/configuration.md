@@ -19,6 +19,8 @@ crossfade = "off"          # off | smooth | overlap: how one song turns into the
 rtl_text = "auto"          # auto | terminal | pova: who lays out Arabic and Hebrew lyrics
 show_signin_age = true     # "● signed in [1d 5h]": how long pova has been signed in
 theme_effects = true       # snow, sparks, rain, petals or bubbles in themes that have them
+cover_colors = false       # true takes all colours from the album art instead of the theme
+cover_change = "fade"      # fade | ripple | drift: how those colours change between songs
 
 [viz]
 mode = "bars"              # bars | mirror | mono | wave
@@ -110,6 +112,25 @@ visualizer box: snow, fireplace sparks, green rain, petals or bubbles. They stay
 bars, only move while pova is redrawing (music playing), and cost next to
 nothing. Turn them off with "Theme effects" in the `esc` menu or
 `theme_effects = false`.
+
+**Cover colours.** Press `T` and pova takes all its colours from the album art
+of the current song, always on a dark background. They replace your theme
+while they're on; press `T` again to get it back. Picking a theme with `t`
+turns them off too. Off by default; `cover_colors = true` in `config.toml`
+starts pova with them on. They work with album art hidden as well.
+
+`ctrl+t` or "Colour change" in the `esc` menu picks how the colours change
+from song to song (`cover_change`):
+
+- `fade`: everything glides to the new colours together.
+- `ripple`: the new colours spread out from the album art.
+- `drift`: a fade, and soft clouds of the cover's other colours float slowly
+  over the screen while music plays. This one keeps drawing, so it uses a
+  little more CPU than the others.
+
+What you pick with the keys or in the menu is remembered and wins over
+`config.toml`. With `theme_background = false` your terminal's own background
+stays, so cover colours look best there if it's dark.
 
 <p align="center"><img src="../assets/screenshots/catppuccin-flavours.jpg" alt="pova in Catppuccin Latte, Frappé, Macchiato and Mocha" width="800"></p>
 To make your own, copy a btop theme and change it. These are the keys pova

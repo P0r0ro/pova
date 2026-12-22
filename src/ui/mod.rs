@@ -7,6 +7,7 @@ pub use bidi::set_mode as set_rtl_text;
 mod kitty_fix;
 mod overlay;
 mod ripple;
+pub use ripple::CloudMap;
 mod tabs;
 
 use ratatui::Frame;
@@ -141,7 +142,13 @@ pub fn draw(f: &mut Frame, app: &mut App) -> usize {
         app.theme = clouds;
         want_bars = draw_screen(f, app);
         let above = std::mem::replace(f.buffer_mut(), below);
-        ripple::clouds(f.buffer_mut(), &above, app.cloud_phase, app.cloudless);
+        ripple::clouds(
+            f.buffer_mut(),
+            &above,
+            &mut app.cloud_map,
+            app.cloud_phase,
+            app.cloudless,
+        );
     }
     app.theme = theme;
     want_bars
