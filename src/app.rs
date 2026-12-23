@@ -5091,7 +5091,7 @@ mod resolve_tests {
         let (x, y) = (0..40)
             .find_map(|y| {
                 let row: Vec<&str> = (0..100).map(|x| buf[(x, y)].symbol()).collect();
-                let at = (0..90).find(|&x| row[x..x + 9].concat() == "esc close")?;
+                let at = (0..90).find(|&x| row[x..x + 10].concat() == "esc close┌")?;
                 Some((at as u16, y))
             })
             .expect("the box says how to close it");
