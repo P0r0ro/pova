@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The "what's new" box ends with a link to pova's GitHub page**, for anyone who
+  wants to leave a star.
+
 ## 1.7.0 — see what's new after every update
 
 - **A "what's new" box after updates.** The first time you start pova after

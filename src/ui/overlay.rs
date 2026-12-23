@@ -232,6 +232,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
+const STAR_LINE: &str = "Enjoying pova? A star on GitHub helps other people find it.";
+
 /// "What's new": the logo, then each new version's changes, scrollable.
 /// Returns where "esc close" is, so it can be clicked.
 fn draw_whats_new(f: &mut Frame, t: &Theme, area: Rect, releases: &[Release], scroll: &mut u16) -> Rect {
@@ -321,6 +323,15 @@ fn whats_new_lines(t: &Theme, releases: &[Release], width: usize) -> Vec<Line<'s
                 out.push(Line::from(spans));
             }
         }
+    }
+    out.push(Line::default());
+    for text in [STAR_LINE, env!("CARGO_PKG_REPOSITORY")] {
+        let lines = crate::ui::wrap_text(text, width);
+        out.extend(
+            lines
+                .into_iter()
+                .map(|l| Line::from(Span::styled(l, Style::new().fg(t.inactive_fg))).alignment(Alignment::Center)),
+        );
     }
     out
 }
