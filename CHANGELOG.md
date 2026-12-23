@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **A "what's new" box after updates.** The first time you start pova after
+  updating, a box shows what changed, including any versions you skipped.
+  `esc` closes it, and it doesn't come back until the next update.
+- **Fixed: missing album art in kitty.** If the song changed while the `esc`
+  menu or another box covered the cover's corner, the new cover never appeared.
+  While paused or loading, a new cover could also stay blank for a while.
+
 ## 1.6.0 — colours from the album art
 
 - **Cover colours.** pova can take all its colours from the album art of the
