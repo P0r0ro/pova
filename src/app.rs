@@ -23,6 +23,7 @@ use crate::player::queue::{Queue, Repeat};
 use crate::resolve::{ResolveReq, Resolved};
 use crate::theme::{self, Theme};
 use crate::viz::Frame;
+use crate::whatsnew::Release;
 use crate::ytm::{SearchFilter, Suggestion, View, YtmEvent, YtmReq};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,6 +266,11 @@ pub enum Overlay {
     Menu {
         state: TableState,
     },
+    /// What changed, once after an update.
+    WhatsNew {
+        releases: Vec<Release>,
+        scroll: u16,
+    },
     /// Yes / No question before something that can't be undone.
     Confirm {
         question: String,
@@ -389,6 +395,7 @@ pub enum Hit {
     AuthOpenBrowser,
     AuthCancel,
     CloseError,
+    CloseWhatsNew,
     /// A choice in the sleep timer / speed picker.
     Pick(usize),
     /// The rest of the picker strip (clicks there do nothing).
@@ -550,6 +557,8 @@ pub struct App {
     pub ripples: Vec<Ripple>,
     /// The middle of the album art (or of its box) when last drawn.
     pub art_centre: (u16, u16),
+    /// When a picture last went to the terminal, until it was redrawn once.
+    pub image_sent: Option<Instant>,
     /// The clock of the theme effects, read once per frame.
     pub effects_time: f64,
     pub keymap: Keymap,
@@ -630,6 +639,8 @@ pub struct App {
     /// explain failing songs.
     pub ytdlp_stale: Option<(String, i64)>,
     ytdlp_noticed: Option<String>,
+    /// The pova version that last ran here.
+    last_version: Option<String>,
     /// The stale-yt-dlp notice is waiting for another message box to close.
     ytdlp_notice_pending: bool,
     /// When the saved cookie was written (the sign-in time), while signed in.
@@ -736,6 +747,7 @@ impl App {
             cloudless: None,
             ripples: Vec::new(),
             art_centre: (0, 0),
+            image_sent: None,
             effects_time: 0.0,
             keymap,
             tab: Tab::NowPlaying,
@@ -803,6 +815,7 @@ impl App {
             picked_cover_change: state.cover_change,
             ytdlp_stale: None,
             ytdlp_noticed: state.ytdlp_noticed,
+            last_version: state.last_version,
             ytdlp_notice_pending: false,
             signed_in_at: None,
             signin_shown: None,
@@ -1044,8 +1057,26 @@ impl App {
             cover_colors: self.picked_cover_colors,
             cover_change: self.picked_cover_change,
             ytdlp_noticed: self.ytdlp_noticed.clone(),
+            last_version: self.last_version.clone(),
         }
         .save(&self.paths.state_file());
+    }
+
+    /// Open the "what's new" box on the first start after an update. A new
+    /// install (`ran_before` is false) only gets its version remembered.
+    pub fn show_whats_new(&mut self, ran_before: bool) {
+        let current = env!("CARGO_PKG_VERSION");
+        if self.last_version.as_deref() == Some(current) {
+            return;
+        }
+        if ran_before {
+            let releases = crate::whatsnew::since(self.last_version.as_deref(), current);
+            if !releases.is_empty() {
+                self.overlay = Some(Overlay::WhatsNew { releases, scroll: 0 });
+            }
+        }
+        self.last_version = Some(current.to_string());
+        self.save_state();
     }
 
     /// The installed yt-dlp's version, once known. An old one gets a notice
@@ -1150,6 +1181,9 @@ impl App {
         }
         self.show_ytdlp_notice();
         self.step_colours();
+        if self.image_due() {
+            self.dirty = true;
+        }
         std::mem::take(&mut self.dirty)
     }
 
@@ -3880,6 +3914,12 @@ impl App {
         self.ripples.last_mut().expect("a ripple").started = started;
     }
 
+    /// Time for the redraw that makes kitty show a new picture.
+    pub fn image_due(&self) -> bool {
+        self.image_sent
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(150))
+    }
+
     fn preview_theme(&mut self) {
         if let Some(Overlay::Themes { names, state, .. }) = &self.overlay
             && let Some((name, path)) = state.selected().and_then(|i| names.get(i))
@@ -3908,6 +3948,18 @@ impl App {
                 Some(Action::Bottom) => *scroll = u16::MAX,
                 Some(Action::Quit) => self.quit = true,
                 _ => self.overlay = None,
+            },
+            // Shown only once, so a stray key doesn't close it.
+            Overlay::WhatsNew { scroll, .. } => match (k.code, action) {
+                (KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' '), _) => self.overlay = None,
+                (_, Some(Action::Down)) => *scroll = scroll.saturating_add(1),
+                (_, Some(Action::Up)) => *scroll = scroll.saturating_sub(1),
+                (_, Some(Action::PageDown)) => *scroll = scroll.saturating_add(10),
+                (_, Some(Action::PageUp)) => *scroll = scroll.saturating_sub(10),
+                (_, Some(Action::Top)) => *scroll = 0,
+                (_, Some(Action::Bottom)) => *scroll = u16::MAX,
+                (_, Some(Action::Quit)) => self.quit = true,
+                _ => {}
             },
             Overlay::Themes { names, state, original } => {
                 let len = names.len();
@@ -4075,7 +4127,7 @@ impl App {
     fn on_scroll(&mut self, x: u16, y: u16, down: bool) {
         if let Some(overlay) = self.overlay.as_mut() {
             match overlay {
-                Overlay::Help { scroll } => {
+                Overlay::Help { scroll } | Overlay::WhatsNew { scroll, .. } => {
                     *scroll = if down {
                         scroll.saturating_add(3)
                     } else {
@@ -4157,6 +4209,12 @@ impl App {
             self.flash = None;
             return;
         }
+        // Shown only once, so a click to focus the window doesn't close it.
+        if matches!(self.overlay, Some(Overlay::WhatsNew { .. }))
+            && !matches!(self.hits.at(x, y), Some((_, Hit::CloseWhatsNew)))
+        {
+            return;
+        }
         if let Some(overlay) = self.overlay.take() {
             if let Overlay::Themes { original, .. } = overlay {
                 self.chosen_theme = original;
@@ -4223,6 +4281,7 @@ impl App {
                 Hit::AuthCheckNow => self.poll_auth_now(),
                 Hit::AuthOpenBrowser => self.open_sign_in_link(),
                 Hit::AuthCancel => self.library.auth.waiting = None,
+                Hit::CloseWhatsNew => {}
                 Hit::CloseError => {
                     self.flash = None;
                     self.dirty = true;
@@ -4990,6 +5049,58 @@ mod resolve_tests {
             "{cmds:?}"
         );
         assert_eq!(h.app.queue.current, Some(0));
+    }
+
+    #[test]
+    fn whats_new_opens_once_after_an_update() {
+        let current = env!("CARGO_PKG_VERSION");
+        // A new install: nothing to show, but the version is remembered.
+        let mut h = harness();
+        h.app.show_whats_new(false);
+        assert!(h.app.overlay.is_none());
+        let saved = State::load(&h.app.paths.state_file());
+        assert_eq!(saved.last_version.as_deref(), Some(current));
+
+        // Updated from a version that didn't remember it.
+        let mut h = harness();
+        h.app.show_whats_new(true);
+        assert!(matches!(h.app.overlay, Some(Overlay::WhatsNew { .. })));
+        // Saved right away, so it stays away even if pova is killed.
+        let saved = State::load(&h.app.paths.state_file());
+        assert_eq!(saved.last_version.as_deref(), Some(current));
+
+        // A stray key keeps it open, esc closes it, the next start is quiet.
+        press(&mut h.app, KeyCode::Char('x'));
+        assert!(h.app.overlay.is_some());
+        press(&mut h.app, KeyCode::Esc);
+        assert!(h.app.overlay.is_none());
+        h.app.show_whats_new(true);
+        assert!(h.app.overlay.is_none());
+    }
+
+    #[test]
+    fn whats_new_closes_only_on_its_label() {
+        let mut h = harness();
+        h.app.show_whats_new(true);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| {
+            crate::ui::draw(f, &mut h.app);
+        })
+        .unwrap();
+        let buf = term.backend().buffer().clone();
+        let (x, y) = (0..40)
+            .find_map(|y| {
+                let row: Vec<&str> = (0..100).map(|x| buf[(x, y)].symbol()).collect();
+                let at = (0..90).find(|&x| row[x..x + 9].concat() == "esc close")?;
+                Some((at as u16, y))
+            })
+            .expect("the box says how to close it");
+        for (cx, cy) in [(0, 0), (50, 20), (x - 5, y)] {
+            h.app.on_click(cx, cy);
+            assert!(h.app.overlay.is_some(), "closed by a click at {cx},{cy}");
+        }
+        h.app.on_click(x + 4, y);
+        assert!(h.app.overlay.is_none());
     }
 
     #[test]

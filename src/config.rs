@@ -365,6 +365,8 @@ pub struct State {
     pub cover_change: Option<CoverChange>,
     /// The stale yt-dlp version pova last warned about, so it says so once.
     pub ytdlp_noticed: Option<String>,
+    /// The pova version that last ran, so "what's new" shows once per update.
+    pub last_version: Option<String>,
 }
 
 impl State {

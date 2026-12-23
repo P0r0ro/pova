@@ -6,9 +6,11 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Table};
 
-use crate::app::{App, MenuItem, Overlay};
+use crate::app::{App, Hit, MenuItem, Overlay};
 use crate::keymap::Action;
+use crate::theme::Theme;
 use crate::ui::banner;
+use crate::whatsnew::Release;
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
@@ -104,6 +106,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Overlay::Menu { state } => {
             let state = *state;
             draw_menu(f, app, area, state.selected().unwrap_or(0));
+        }
+        Overlay::WhatsNew { releases, scroll } => {
+            let close = draw_whats_new(f, &t, area, releases, scroll);
+            app.hits.add(close, Hit::CloseWhatsNew);
         }
         Overlay::Confirm { question, on_yes, yes } => {
             let width = 60.min(area.width.saturating_sub(4)).max(24);
@@ -224,6 +230,99 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             f.render_stateful_widget(table, body, state);
         }
     }
+}
+
+/// "What's new": the logo, then each new version's changes, scrollable.
+/// Returns where "esc close" is, so it can be clicked.
+fn draw_whats_new(f: &mut Frame, t: &Theme, area: Rect, releases: &[Release], scroll: &mut u16) -> Rect {
+    let r = centered(area, 76, area.height);
+    let text_w = r.width.saturating_sub(6).max(1);
+    let text = whats_new_lines(t, releases, text_w as usize);
+    let text_h = text.len() as u16;
+    // The logo only when it leaves a good part of the box for the text.
+    let logo = if banner::width(1) <= text_w && area.height >= text_h.min(12) + 11 {
+        banner::lines(1, t)
+    } else {
+        Vec::new()
+    };
+    let logo_h = if logo.is_empty() { 0 } else { logo.len() as u16 + 1 };
+    let r = centered(area, r.width, (text_h + logo_h + 4).min(area.height.saturating_sub(2)));
+    f.render_widget(Clear, r);
+    let block = frame(t, "what's new");
+    let inner = block.inner(r);
+    let body = Rect {
+        x: inner.x + 2,
+        y: inner.y + 1 + logo_h,
+        width: text_w.min(inner.width),
+        height: inner.height.saturating_sub(logo_h + 2),
+    }
+    .intersection(inner);
+    let max = text_h.saturating_sub(body.height);
+    *scroll = (*scroll).min(max);
+    let hint = match (max > 0, *scroll < max) {
+        (true, true) => "┐↓ more · esc close┌",
+        (true, false) => "┐↑ back · esc close┌",
+        _ => "┐esc close┌",
+    };
+    let block =
+        block.title_bottom(Line::from(Span::styled(hint, Style::new().fg(t.inactive_fg))).alignment(Alignment::Right));
+    f.render_widget(block, r);
+    if !logo.is_empty() {
+        let w = banner::width(1);
+        let at = Rect::new(inner.x + (inner.width - w) / 2, inner.y + 1, w, logo.len() as u16);
+        f.render_widget(Paragraph::new(logo), at.intersection(inner));
+    }
+    f.render_widget(Paragraph::new(text).scroll((*scroll, 0)), body);
+    let w = ("┐esc close┌".chars().count() as u16 + 1).min(r.width);
+    Rect::new(r.right() - w, r.bottom().saturating_sub(1), w, 1).intersection(r)
+}
+
+fn whats_new_lines(t: &Theme, releases: &[Release], width: usize) -> Vec<Line<'static>> {
+    let strong = Style::new().fg(t.title).add_modifier(Modifier::BOLD);
+    let mut out = Vec::new();
+    for release in releases {
+        if !out.is_empty() {
+            out.push(Line::default());
+        }
+        let mut heading = format!("pova {}", release.version);
+        if !release.theme.is_empty() {
+            heading.push_str(&format!(" · {}", release.theme));
+        }
+        let accent = Style::new().fg(t.hi_fg).add_modifier(Modifier::BOLD);
+        out.extend(
+            crate::ui::wrap_text(&heading, width)
+                .into_iter()
+                .map(|l| Line::from(Span::styled(l, accent))),
+        );
+        for note in &release.notes {
+            out.push(Line::default());
+            // Wrapping only moves spaces, so the bold parts are found again
+            // by counting the other characters.
+            let plain: String = note.iter().map(|(text, _)| text.as_str()).collect();
+            let mut bold = note
+                .iter()
+                .flat_map(|(text, bold)| text.chars().filter(|c| !c.is_whitespace()).map(|_| *bold));
+            let mut last = false;
+            for (i, line) in crate::ui::wrap_text(&plain, width.saturating_sub(2)).iter().enumerate() {
+                let mark = if i == 0 { "• " } else { "  " };
+                let mut spans = vec![Span::styled(mark, Style::new().fg(t.hi_fg))];
+                let mut run = String::new();
+                for c in line.chars() {
+                    let now = if c == ' ' { last } else { bold.next().unwrap_or(false) };
+                    if now != last && !run.is_empty() {
+                        let style = if last { strong } else { Style::new().fg(t.main_fg) };
+                        spans.push(Span::styled(std::mem::take(&mut run), style));
+                    }
+                    last = now;
+                    run.push(c);
+                }
+                let style = if last { strong } else { Style::new().fg(t.main_fg) };
+                spans.push(Span::styled(run, style));
+                out.push(Line::from(spans));
+            }
+        }
+    }
+    out
 }
 
 /// btop-style Esc menu: the pova logo banner above the options.

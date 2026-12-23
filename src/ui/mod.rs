@@ -10,6 +10,8 @@ mod ripple;
 pub use ripple::CloudMap;
 mod tabs;
 
+use std::time::Instant;
+
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -121,6 +123,17 @@ fn spans_width(spans: &[Span]) -> u16 {
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) -> usize {
+    let want_bars = draw_layers(f, app);
+    if kitty_fix::sends_image(f.buffer_mut()) {
+        app.image_sent = Some(Instant::now());
+    } else if app.image_due() {
+        app.image_sent = None;
+        kitty_fix::nudge(f.buffer_mut());
+    }
+    want_bars
+}
+
+fn draw_layers(f: &mut Frame, app: &mut App) -> usize {
     app.effects_time = effects::now();
     let mut want_bars = draw_screen(f, app);
     if app.ripples.is_empty() && app.clouds.is_none() {
@@ -860,11 +873,15 @@ mod tests {
             app.show_viz = true;
             app.show_player = true;
             app.show_controls = true;
-            for overlay in 0..3 {
+            for overlay in 0..4 {
                 app.overlay = Some(match overlay {
                     0 => Overlay::Help { scroll: 5 },
                     1 => Overlay::Menu {
                         state: Default::default(),
+                    },
+                    2 => Overlay::WhatsNew {
+                        releases: crate::whatsnew::since(Some("1.0.0"), env!("CARGO_PKG_VERSION")),
+                        scroll: u16::MAX,
                     },
                     _ => Overlay::Themes {
                         names: vec![("Default".into(), None)],
@@ -952,6 +969,73 @@ mod tests {
             }
         }
         assert!(runs > 0, "art not drawn");
+    }
+
+    /// kitty gets a picture once, in the cover's top-left cell. When a box
+    /// covers that cell as a new cover arrives, it must still be sent.
+    #[test]
+    fn cover_arriving_under_an_overlay_is_sent() {
+        use ratatui_image::picker::{Picker, ProtocolType};
+        use ratatui_image::thread::ThreadProtocol;
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        let (tx, mut rx) = unbounded_channel();
+        let mut app = app();
+        app.tab = Tab::NowPlaying;
+        let mut proto = ThreadProtocol::new(tx, None);
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 90])));
+        proto.replace_protocol(picker.new_resize_protocol(img));
+        app.picker = Some(picker);
+        app.art = Some(proto);
+        app.art_loading = false;
+        app.overlay = Some(Overlay::Help { scroll: 0 });
+        // Stacked layout: the help box covers the whole cover.
+        let mut term = Terminal::new(TestBackend::new(80, 45)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        let done = rx.try_recv().unwrap().resize_encode().unwrap();
+        assert!(app.art.as_mut().unwrap().update_resized_protocol(done));
+        let sent = |term: &Terminal<TestBackend>| {
+            let cells = term.backend().buffer().content().iter();
+            cells.filter(|c| c.symbol().contains("_Gq=2,")).count()
+        };
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        assert_eq!(sent(&term), 1);
+        assert!(app.image_sent.is_some());
+        // Only once, and the box's own cell is back to normal.
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        assert_eq!(sent(&term), 0);
+    }
+
+    /// kitty paints a new picture on its next repaint, so an idle pova redraws
+    /// one cell of it shortly after, and then goes quiet again.
+    #[test]
+    fn new_cover_gets_one_more_redraw_when_idle() {
+        use ratatui::buffer::CellDiffOption;
+        let (mut app, mut term) = app_with_art(ratatui_image::picker::ProtocolType::Kitty);
+        let redrawn = |term: &Terminal<TestBackend>| {
+            let cells = term.backend().buffer().content().iter();
+            cells.filter(|c| c.diff_option == CellDiffOption::AlwaysUpdate).count()
+        };
+        assert!(app.image_sent.is_some());
+        app.tick();
+        assert!(!app.tick(), "not due yet");
+        app.image_sent = Some(Instant::now() - std::time::Duration::from_secs(1));
+        assert!(app.tick());
+        term.draw(|f| {
+            draw(f, &mut app);
+        })
+        .unwrap();
+        assert_eq!(redrawn(&term), 1);
+        assert!(!app.tick(), "quiet again");
     }
 
     /// The app on the Now Playing tab with its cover encoded and drawn once.

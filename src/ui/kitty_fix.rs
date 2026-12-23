@@ -7,39 +7,63 @@
 //! of an image row, every cell right of the overlay loses that chain and
 //! kitty draws nothing there. [`Anchors`] records where image rows start
 //! before an overlay is drawn and re-anchors the first visible cell after it.
+//!
+//! The picture itself is sent only once, inside the image's top-left cell. If
+//! an overlay covers that cell in the very frame a new cover is drawn, kitty
+//! would never get it and the cover would stay missing after the overlay
+//! closes, so the data then travels in the overlay's cell instead.
 
-use ratatui::buffer::Buffer;
+use std::num::NonZeroU16;
+
+use ratatui::buffer::{Buffer, CellDiffOption};
 
 const PLACEHOLDER: char = '\u{10EEEE}';
 
-/// Start of one image row: (x, y, row diacritic, image-id diacritic).
-pub struct Anchors(Vec<(u16, u16, char, char)>);
+pub struct Anchors {
+    /// Start of each image row: (x, y, row diacritic, image-id diacritic).
+    rows: Vec<(u16, u16, char, char)>,
+    /// Image data on its way to kitty, and the cell that carries it.
+    data: Vec<(u16, u16, String)>,
+}
 
 impl Anchors {
     /// Find image-row starts (cells carrying full position diacritics).
     pub fn capture(buf: &Buffer) -> Anchors {
         let area = buf.area;
-        let mut found = Vec::new();
+        let mut rows = Vec::new();
+        let mut data = Vec::new();
         for y in area.top()..area.bottom() {
             for x in area.left()..area.right() {
                 let sym = buf[(x, y)].symbol();
-                let Some((_, rest)) = sym.split_once(PLACEHOLDER) else {
+                let Some((before, rest)) = sym.split_once(PLACEHOLDER) else {
                     continue;
                 };
+                if !before.is_empty() {
+                    data.push((x, y, before.to_string()));
+                }
                 let mut marks = rest.chars();
                 if let (Some(row), Some(_col), Some(id)) = (marks.next(), marks.next(), marks.next()) {
-                    found.push((x, y, row, id));
+                    rows.push((x, y, row, id));
                 }
             }
         }
-        Anchors(found)
+        Anchors { rows, data }
     }
 
     /// After drawing an overlay: give the first image cell right of each gap
-    /// its explicit position again.
+    /// its explicit position again, and pass on image data it covered.
     pub fn repair(&self, buf: &mut Buffer) {
+        for (x, y, data) in &self.data {
+            let cell = &mut buf[(*x, *y)];
+            if !cell.symbol().starts_with(data.as_str()) {
+                let symbol = format!("{data}{}", cell.symbol());
+                // The data takes no room on screen; the cell is still one wide.
+                cell.set_symbol(&symbol)
+                    .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
+            }
+        }
         let right = buf.area.right();
-        for &(x0, y, row, id) in &self.0 {
+        for &(x0, y, row, id) in &self.rows {
             let mut prev_is_image = true;
             for x in x0..right {
                 let is_image = buf[(x, y)].symbol().starts_with(PLACEHOLDER);
@@ -56,7 +80,23 @@ impl Anchors {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.rows.is_empty()
+    }
+}
+
+/// Whether this frame sends image data to kitty.
+pub fn sends_image(buf: &Buffer) -> bool {
+    buf.content()
+        .iter()
+        .any(|c| c.symbol().len() > 100 && c.symbol().contains("_Gq=2,"))
+}
+
+/// Write one image cell again. kitty shows a new picture only on the repaint
+/// after the one that received it, so with nothing else moving on screen (a
+/// paused song) a new cover would stay blank.
+pub fn nudge(buf: &mut Buffer) {
+    if let Some(c) = buf.content.iter_mut().find(|c| c.symbol().starts_with(PLACEHOLDER)) {
+        c.set_diff_option(CellDiffOption::AlwaysUpdate);
     }
 }
 

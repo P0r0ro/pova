@@ -18,6 +18,7 @@ mod resolve;
 mod theme;
 mod ui;
 mod viz;
+mod whatsnew;
 mod ytdlp;
 mod ytm;
 
@@ -245,6 +246,8 @@ fn main() -> anyhow::Result<()> {
         cfg.album_art = false;
     }
     ui::set_rtl_text(cfg.rtl_text);
+    // No saved state means a new install, which has no "what's new".
+    let ran_before = paths.state_file().exists();
     let mut state = State::load(&paths.state_file());
     if let Some(t) = &cli.theme {
         state.theme = Some(t.clone());
@@ -253,7 +256,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    rt.block_on(run(cli, cfg, paths, state))
+    rt.block_on(run(cli, cfg, paths, state, ran_before))
 }
 
 type Term = Terminal<CrosstermBackend<io::Stdout>>;
@@ -369,7 +372,7 @@ fn drain_stdin(quiet: Duration) {
     }
 }
 
-async fn run(cli: Cli, cfg: Config, paths: Paths, state: State) -> anyhow::Result<()> {
+async fn run(cli: Cli, cfg: Config, paths: Paths, state: State, ran_before: bool) -> anyhow::Result<()> {
     let (keymap, key_warnings) = Keymap::new(&cfg.keys);
 
     // ── visualizer threads ──
@@ -503,6 +506,8 @@ async fn run(cli: Cli, cfg: Config, paths: Paths, state: State) -> anyhow::Resul
         tracing::warn!("pw-record or pw-dump not found on PATH; visualizer will stay idle");
         app.flash("Visualizer needs PipeWire tools (pw-record / pw-dump)", false);
     }
+
+    app.show_whats_new(ran_before);
 
     // How old yt-dlp is, checked in the background so startup doesn't wait.
     let mut ytdlp_check = tokio::spawn(ytdlp::installed_version());
