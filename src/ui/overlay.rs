@@ -6,7 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Table};
 
-use crate::app::{App, MenuItem, Overlay};
+use crate::app::{App, Hit, MenuItem, Overlay};
 use crate::keymap::Action;
 use crate::theme::Theme;
 use crate::ui::banner;
@@ -107,7 +107,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             let state = *state;
             draw_menu(f, app, area, state.selected().unwrap_or(0));
         }
-        Overlay::WhatsNew { releases, scroll } => draw_whats_new(f, &t, area, releases, scroll),
+        Overlay::WhatsNew { releases, scroll } => {
+            let close = draw_whats_new(f, &t, area, releases, scroll);
+            app.hits.add(close, Hit::CloseWhatsNew);
+        }
         Overlay::Confirm { question, on_yes, yes } => {
             let width = 60.min(area.width.saturating_sub(4)).max(24);
             let lines = crate::ui::wrap_text(question, width.saturating_sub(4) as usize);
@@ -230,7 +233,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 /// "What's new": the logo, then each new version's changes, scrollable.
-fn draw_whats_new(f: &mut Frame, t: &Theme, area: Rect, releases: &[Release], scroll: &mut u16) {
+/// Returns where "esc close" is, so it can be clicked.
+fn draw_whats_new(f: &mut Frame, t: &Theme, area: Rect, releases: &[Release], scroll: &mut u16) -> Rect {
     let r = centered(area, 76, area.height);
     let text_w = r.width.saturating_sub(6).max(1);
     let text = whats_new_lines(t, releases, text_w as usize);
@@ -269,6 +273,8 @@ fn draw_whats_new(f: &mut Frame, t: &Theme, area: Rect, releases: &[Release], sc
         f.render_widget(Paragraph::new(logo), at.intersection(inner));
     }
     f.render_widget(Paragraph::new(text).scroll((*scroll, 0)), body);
+    let w = ("┐esc close┌".chars().count() as u16 + 1).min(r.width);
+    Rect::new(r.right() - w, r.bottom().saturating_sub(1), w, 1).intersection(r)
 }
 
 fn whats_new_lines(t: &Theme, releases: &[Release], width: usize) -> Vec<Line<'static>> {

@@ -395,6 +395,7 @@ pub enum Hit {
     AuthOpenBrowser,
     AuthCancel,
     CloseError,
+    CloseWhatsNew,
     /// A choice in the sleep timer / speed picker.
     Pick(usize),
     /// The rest of the picker strip (clicks there do nothing).
@@ -4208,6 +4209,12 @@ impl App {
             self.flash = None;
             return;
         }
+        // Shown only once, so a click to focus the window doesn't close it.
+        if matches!(self.overlay, Some(Overlay::WhatsNew { .. }))
+            && !matches!(self.hits.at(x, y), Some((_, Hit::CloseWhatsNew)))
+        {
+            return;
+        }
         if let Some(overlay) = self.overlay.take() {
             if let Overlay::Themes { original, .. } = overlay {
                 self.chosen_theme = original;
@@ -4274,6 +4281,7 @@ impl App {
                 Hit::AuthCheckNow => self.poll_auth_now(),
                 Hit::AuthOpenBrowser => self.open_sign_in_link(),
                 Hit::AuthCancel => self.library.auth.waiting = None,
+                Hit::CloseWhatsNew => {}
                 Hit::CloseError => {
                     self.flash = None;
                     self.dirty = true;
@@ -5067,6 +5075,31 @@ mod resolve_tests {
         press(&mut h.app, KeyCode::Esc);
         assert!(h.app.overlay.is_none());
         h.app.show_whats_new(true);
+        assert!(h.app.overlay.is_none());
+    }
+
+    #[test]
+    fn whats_new_closes_only_on_its_label() {
+        let mut h = harness();
+        h.app.show_whats_new(true);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| {
+            crate::ui::draw(f, &mut h.app);
+        })
+        .unwrap();
+        let buf = term.backend().buffer().clone();
+        let (x, y) = (0..40)
+            .find_map(|y| {
+                let row: Vec<&str> = (0..100).map(|x| buf[(x, y)].symbol()).collect();
+                let at = (0..90).find(|&x| row[x..x + 9].concat() == "esc close")?;
+                Some((at as u16, y))
+            })
+            .expect("the box says how to close it");
+        for (cx, cy) in [(0, 0), (50, 20), (x - 5, y)] {
+            h.app.on_click(cx, cy);
+            assert!(h.app.overlay.is_some(), "closed by a click at {cx},{cy}");
+        }
+        h.app.on_click(x + 4, y);
         assert!(h.app.overlay.is_none());
     }
 

@@ -39,6 +39,8 @@ next = ["N", "ctrl+right"]
 
 pova remembers your last theme, volume, visualizer mode, box layout and menu
 settings in `~/.local/state/pova/state.toml`.
+It also remembers which version you last ran, so that the "what's new" box
+shows once after each update.
 
 **Even loudness, notifications, media controls and crossfade** can also be switched in pova's `esc`
 menu. What you pick there wins over `config.toml`.
