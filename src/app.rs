@@ -5095,6 +5095,15 @@ mod resolve_tests {
                 Some((at as u16, y))
             })
             .expect("the box says how to close it");
+        let screen: String = (0..40)
+            .flat_map(|y| (0..100).map(move |x| (x, y)))
+            .map(|at| buf[at].symbol())
+            .collect();
+        assert!(
+            screen.contains("A star on GitHub"),
+            "the star line fits without scrolling"
+        );
+        assert!(screen.contains("https://github.com/P0r0ro/pova"));
         for (cx, cy) in [(0, 0), (50, 20), (x - 5, y)] {
             h.app.on_click(cx, cy);
             assert!(h.app.overlay.is_some(), "closed by a click at {cx},{cy}");
