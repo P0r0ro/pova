@@ -17,6 +17,14 @@ OK before step 6.**
    install commands, the COPR spec and the AUR package, then runs `check`.
 2. **CHANGELOG.md**: add `## X.Y.Z — <short theme>` at the top (rename an
    "Unreleased" heading if there is one). User-facing wording, no emojis.
+   pova shows this section in its "what's new" box after the update, so keep
+   each bullet short: a bold summary, then a sentence or two.
+   **README "New in X.Y"**: when the release has a new feature, put its clip
+   and text there, and move the previous one down into "What you can do" (or
+   "And also" if it needs no section). A release with only fixes leaves it.
+   Record clips in kitty so covers are sharp (never `halfblocks`), and save
+   them as animated WebP: GIF only has 256 colours and speckles the art.
+   Keep each under 5 MB: GitHub did not show an 8 MB one.
 3. **PR**: commit, push, `gh pr create`. Wait for `check`, `msrv`, `deny`.
 4. **Rehearse** every format without publishing:
    `gh workflow run release.yml --ref release-X.Y.Z -f tag=release-X.Y.Z -f publish=false`

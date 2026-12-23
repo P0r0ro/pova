@@ -35,9 +35,21 @@ Music, and its visualizer is a real port of cava that listens to *pova's own
 audio* and nothing else. Your Discord notification sounds are not music, and
 pova knows that.
 
+### New in 1.6: cover colours
+
+Press `T` and pova takes its colours from the album art, changing with every
+song. `ctrl+t` picks how: a fade, a ripple spreading out from the cover, or
+soft drifting clouds. It's off until you turn it on.
+
+<p align="center">
+  <img src="assets/gifs/cover-colours.webp" alt="pova changing all its colours to match each album cover while skipping between Boston, Iron Maiden, Metallica, Black Sabbath and Pink Floyd" width="900">
+</p>
+
+### The 40-second tour
+
 <p align="center">
   <a href="assets/pova-launch.mp4">
-    <img src="assets/pova-tour.gif" alt="The 40-second pova tour, hosted by the pova cat: search, queue, lyrics, themes and likes" width="720">
+    <img src="assets/pova-tour.webp" alt="The 40-second pova tour, hosted by the pova cat: search, queue, lyrics, themes and likes" width="720">
   </a><br>
   <sub><a href="assets/pova-launch.mp4">Watch it with sound (MP4)</a> · music: Sascha Ende, ende.app (CC BY 4.0)</sub>
 </p>
@@ -230,7 +242,7 @@ is optional: type `call me when your sober` and pova still finds Evanescence,
 the same way YouTube Music's own "did you mean" would. `tab` switches between
 Songs, Videos, Albums, Artists and Playlists; `enter` plays.
 
-<p align="center"><img src="assets/gifs/search.gif" alt="searching for fine again seether and playing it" width="900"></p>
+<p align="center"><img src="assets/gifs/search.webp" alt="typing call me when your sober, and pova finding and playing Call Me When You're Sober by Evanescence" width="900"></p>
 
 ### Queue things up
 
@@ -246,7 +258,7 @@ autoplay keeps going with a radio of similar songs, like the website does.
 pova looks up the next songs while the current one plays, so skipping is
 near-instant, and the next track is preloaded so albums play gaplessly.
 
-<p align="center"><img src="assets/gifs/skip.gif" alt="skipping between songs with new album art and the visualizer following along" width="900"></p>
+<p align="center"><img src="assets/gifs/skip.webp" alt="skipping between songs with new album art and the visualizer following along" width="900"></p>
 
 ### Live lyrics
 
@@ -263,7 +275,7 @@ Press `f` to like or unlike what's playing. Songs you've already liked show a
 song and skips it, which also steers your radio and autoplay away from it.
 This needs you to sign in once (next section).
 
-<p align="center"><img src="assets/gifs/like.gif" alt="pressing f to like Fine Again, a heart appears" width="900"></p>
+<p align="center"><img src="assets/gifs/like.webp" alt="pressing f to like Fine Again, a heart appears" width="900"></p>
 
 ### And also
 
