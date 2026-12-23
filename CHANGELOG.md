@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 — see what's new after every update
 
 - **A "what's new" box after updates.** The first time you start pova after
   updating, a box shows what changed, including any versions you skipped.

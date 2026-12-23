@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           pova
-Version:        1.6.0
+Version:        1.7.0
 Release:        1%{?dist}
 Summary:        YouTube Music in the terminal, with a cava visualizer and btop themes
 License:        MIT
@@ -60,6 +60,9 @@ install -Dm644 packaging/appimage/pova.png %{buildroot}%{_datadir}/icons/hicolor
 %{_datadir}/icons/hicolor/512x512/apps/pova.png
 
 %changelog
+* Wed Dec 23 2026 P0r0ro <250746769+P0r0ro@users.noreply.github.com> - 1.7.0-1
+- pova 1.7.0
+
 * Tue Dec 22 2026 P0r0ro <250746769+P0r0ro@users.noreply.github.com> - 1.6.0-1
 - pova 1.6.0
 
